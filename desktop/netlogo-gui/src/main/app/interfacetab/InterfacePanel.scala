@@ -6,7 +6,7 @@ package org.nlogo.app.interfacetab
 import java.awt.{ Cursor, Dimension, Graphics, Graphics2D, Font, Point, Rectangle, RenderingHints }
 import java.awt.event.{ ActionEvent, FocusEvent, FocusListener, KeyEvent, MouseEvent }
 import java.awt.image.BufferedImage
-import javax.swing.{ AbstractAction, JScrollPane, JViewport, Scrollable, SwingConstants, SwingUtilities }
+import javax.swing.{ AbstractAction, JPanel, JScrollPane, JViewport, ScrollPaneConstants, Scrollable, SwingConstants }
 
 import org.nlogo.api.{ Exceptions, Version }
 import org.nlogo.app.common.{ FileActions, UndoRedoActions },
@@ -42,11 +42,43 @@ class InterfacePanel(val viewWidget: ViewWidgetInterface, workspace: GUIWorkspac
   private var controlsFraction =
     NetLogoPreferences.getDouble("memosim.dashboard.controls", MemoSimLayout.DefaultControlsFraction)
   private var draggedDivider: Option[Int] = None
-  private var viewportListener: Option[javax.swing.event.ChangeListener] = None
+
+  /** The controls and analytics columns scroll inside their own panes; the simulation card never scrolls. */
+  private val controlsContent = new JPanel(null)
+  private val analyticsContent = new JPanel(null)
+  private val controlsScroll = columnScroll(controlsContent)
+  private val analyticsScroll = columnScroll(analyticsContent)
+
+  private def columnScroll(content: JPanel): JScrollPane = {
+    content.setOpaque(false)
+    val pane = new JScrollPane(content,
+      ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER)
+    pane.setOpaque(false)
+    pane.setBorder(null)
+    pane.getViewport.setOpaque(false)
+    pane.getVerticalScrollBar.setUnitIncrement(20)
+    pane.setVisible(false)
+    pane
+  }
 
   def setDashboardEnabled(enabled: Boolean): Unit = {
     dashboardEnabled = enabled
-    if (!dashboardActive) restoreWidgetBounds()
+    if (!dashboardActive) releaseDashboard()
+    revalidate()
+    repaint()
+  }
+
+  /** Hand every widget back to the plain panel and restore the bounds the model saved. */
+  private def releaseDashboard(): Unit = {
+    Seq(controlsScroll, analyticsScroll).foreach(pane => if (pane.getParent != null) remove(pane))
+    Seq(controlsScroll, analyticsScroll).foreach(_.setVisible(false))
+    wrappers.foreach { wrapper =>
+      if (wrapper.getParent ne this) {
+        Option(wrapper.getParent).foreach(_.remove(wrapper))
+        add(wrapper)
+      }
+    }
+    restoreWidgetBounds()
     revalidate()
     repaint()
   }
@@ -55,7 +87,8 @@ class InterfacePanel(val viewWidget: ViewWidgetInterface, workspace: GUIWorkspac
     dashboardEnabled && !loadingDashboard && interfaceMode == InterfaceMode.Interact && !Version.is3D
 
   private def wrappers: Seq[WidgetWrapper] =
-    getComponents.collect { case w: WidgetWrapper => w }.toSeq
+    (getComponents ++ controlsContent.getComponents ++ analyticsContent.getComponents)
+      .collect { case w: WidgetWrapper => w }.toSeq
 
   private def restoreWidgetBounds(): Unit =
     wrappers.foreach { wrapper =>
@@ -68,7 +101,7 @@ class InterfacePanel(val viewWidget: ViewWidgetInterface, workspace: GUIWorkspac
     }
 
   override def setInterfaceMode(mode: InterfaceMode, focus: Boolean): Unit = {
-    if (dashboardActive && mode != InterfaceMode.Interact) restoreWidgetBounds()
+    if (dashboardActive && mode != InterfaceMode.Interact) releaseDashboard()
     super.setInterfaceMode(mode, focus)
   }
 
@@ -107,21 +140,11 @@ class InterfacePanel(val viewWidget: ViewWidgetInterface, workspace: GUIWorkspac
   private def columnWidth(widgets: Seq[WidgetWrapper], default: Int): Int =
     widgets.map(_.getMinimumSize.width + 24).foldLeft(zoom(default))(_.max(_))
 
-  /** The viewport extent loses the width/height of a scroll bar the moment that bar appears, and the dashboard
-    * geometry is computed from the extent - so a bar appearing changed the layout, which toggled the bar again and
-    * the pane visibly vibrated while scrolling. Fold the visible bar sizes back in, so the geometry only depends on
-    * the size the user actually sees, no matter which bars happen to be showing. */
+  /** Size the dashboard lays itself out in. The panel tracks the viewport in dashboard mode, so this is simply the
+    * visible area - no scroll bar can change it, which is what used to make the geometry oscillate. */
   private def stableExtent: Dimension = getParent match {
-    case viewport: JViewport =>
-      val extent = viewport.getExtentSize
-      Option(SwingUtilities.getAncestorOfClass(classOf[JScrollPane], viewport)) match {
-        case Some(pane: JScrollPane) =>
-          val vbar = Option(pane.getVerticalScrollBar).filter(_.isVisible).map(_.getWidth).getOrElse(0)
-          val hbar = Option(pane.getHorizontalScrollBar).filter(_.isVisible).map(_.getHeight).getOrElse(0)
-          new Dimension(extent.width + vbar, extent.height + hbar)
-        case _ => extent
-      }
-    case _ => getSize
+    case viewport: JViewport => viewport.getExtentSize
+    case _                   => getSize
   }
 
   private def dashboardGeometry: MemoSimLayout.Dashboard = {
@@ -163,16 +186,10 @@ class InterfacePanel(val viewWidget: ViewWidgetInterface, workspace: GUIWorkspac
     if (dashboardActive) dashboardGeometry.size else super.getPreferredSize
 
   override def getPreferredScrollableViewportSize: Dimension = getPreferredSize
-  override def getScrollableTracksViewportWidth: Boolean =
-    dashboardActive && {
-      val geometry = dashboardGeometry
-      // In the three-column layout the columns divide whatever width the viewport has, so the view must always
-      // track it - otherwise the scroll bar that the width guard used to toggle appears and disappears. Only the
-      // stacked (narrow) layout is allowed to be wider than the viewport and scroll horizontally.
-      !geometry.compact || (getParent != null && getParent.getWidth >= geometry.size.width)
-    }
-  override def getScrollableTracksViewportHeight: Boolean =
-    dashboardActive && getParent != null && getParent.getHeight >= dashboardGeometry.size.height
+  /** In dashboard mode the layout fills the viewport exactly and the two right columns scroll internally, so the
+    * outer scroll pane never moves - that is what keeps the simulation card in place without moving components. */
+  override def getScrollableTracksViewportWidth: Boolean = dashboardActive
+  override def getScrollableTracksViewportHeight: Boolean = dashboardActive
   override def getScrollableUnitIncrement(r: Rectangle, orientation: Int, direction: Int): Int = 20
   override def getScrollableBlockIncrement(r: Rectangle, orientation: Int, direction: Int): Int =
     if (orientation == SwingConstants.VERTICAL) r.height else r.width
@@ -213,68 +230,66 @@ class InterfacePanel(val viewWidget: ViewWidgetInterface, workspace: GUIWorkspac
 
   override def doLayout(): Unit = {
     super.doLayout()
-    if (dashboardActive) attachViewportListener()
     if (dashboardActive) {
       val geometry = dashboardGeometry
       wrappers.foreach(_.setVisible(true))
-      def place(widgets: Seq[WidgetWrapper], cells: Seq[Rectangle]): Unit = {
-        widgets.zip(cells).foreach { case (wrapper, cell) =>
-          wrapper.widget match {
-            case monitor: MonitorWidget => monitor.setNumericPresentation(true)
-            case _ =>
-          }
-          wrapper.setBounds(cell)
-        }
-      }
-      place(controls, geometry.controlCells)
-      place(analytics, geometry.analyticsCells)
+      placeColumn(controls, controlsScroll, controlsContent, geometry.controls, geometry.controlCells)
+      placeColumn(analytics, analyticsScroll, analyticsContent, geometry.analytics, geometry.analyticsCells)
       placeSimulation(geometry)
     }
   }
 
-  private def scrollOffset: Int = getParent match {
-    case viewport: JViewport => viewport.getViewPosition.y
-    case _                   => 0
+  /** One dashboard column: its own scroll pane over a null-layout content panel, so long columns scroll inside their
+    * card instead of pushing the page (and the simulation card) around. */
+  private def placeColumn(widgets: Seq[WidgetWrapper], pane: JScrollPane, content: JPanel,
+                          card: Rectangle, cells: Seq[Rectangle]): Unit = {
+    if (pane.getParent == null) add(pane)
+    pane.setVisible(true)
+    val inset = 12
+    val header = 58
+    val width = math.max(60, card.width - inset * 2)
+    val height = math.max(60, card.height - header - 8)
+    pane.setBounds(card.x + inset, card.y + header, width, height)
+    var lowest = 0
+    widgets.zip(cells).foreach { case (wrapper, cell) =>
+      if (wrapper.getParent ne content) {
+        Option(wrapper.getParent).foreach(_.remove(wrapper))
+        content.add(wrapper)
+      }
+      wrapper.widget match {
+        case monitor: MonitorWidget => monitor.setNumericPresentation(true)
+        case _ =>
+      }
+      val localY = cell.y - card.y - header
+      wrapper.setBounds(cell.x - card.x - inset, localY, cell.width, cell.height)
+      lowest = math.max(lowest, localY + cell.height)
+    }
+    content.setPreferredSize(new Dimension(width, math.max(height, lowest + 8)))
+    content.revalidate()
+    content.repaint()
   }
 
-  /** Places the world view inside the simulation card. In the three-column layout the card is pinned (it follows the
-    * scroll offset, so it stays where it is while the other columns scroll); in the stacked layout it scrolls with
-    * the page like every other card. Both cases must place the view: skipping it in one of them left the world
-    * missing from the Interface tab. */
+  /** The world view sits in the simulation card of this panel. It is never placed inside a scrolling container and
+    * never offset by a scroll position, so it cannot be clipped by one, and leaving dashboard mode restores the
+    * bounds the model saved. */
   private def placeSimulation(geometry: MemoSimLayout.Dashboard): Unit = {
     val area = new Rectangle(geometry.simulation)
-    if (!geometry.compact) area.y += scrollOffset
     area.x += 12
     area.y += 58
     area.width = math.max(80, area.width - 24)
-    area.height = math.max(80, area.height - 70)
+    area.height = math.max(80, area.height - 58 - 8)
     val view = viewWidget.asInstanceOf[ViewWidget]
     val target = MemoSimLayout.fitView(area, workspace.world.worldWidth, workspace.world.worldHeight,
       new Dimension(view.insetWidth, view.getExtraHeight))
     wrappers.find(_.widget == viewWidget).foreach { wrapper =>
+      if (wrapper.getParent ne this) {
+        Option(wrapper.getParent).foreach(_.remove(wrapper))
+        add(wrapper)
+      }
       wrapper.setVisible(true)
       if (wrapper.getBounds != target) wrapper.setBounds(target)
     }
-    if (!viewWidget.asInstanceOf[Widget].isVisible) viewWidget.asInstanceOf[Widget].setVisible(true)
-  }
-
-  /** Called on scroll: same placement, one component, no re-layout of the panel (that is what vibrated). */
-  private def pinSimulation(geometry: MemoSimLayout.Dashboard): Unit =
-    if (!geometry.compact) placeSimulation(geometry)
-
-  private def attachViewportListener(): Unit = {
-    getParent match {
-      case viewport: JViewport if viewportListener.isEmpty =>
-        val listener = new javax.swing.event.ChangeListener {
-          override def stateChanged(e: javax.swing.event.ChangeEvent): Unit = {
-            pinSimulation(dashboardGeometry) // cheap: one component, and only when its bounds really changed
-            repaint()
-          }
-        }
-        viewport.addChangeListener(listener)
-        viewportListener = Some(listener)
-      case _ =>
-    }
+    viewWidget.asInstanceOf[Widget].setVisible(true)
   }
 
   override def paintComponent(g: Graphics): Unit = {
@@ -288,7 +303,6 @@ class InterfacePanel(val viewWidget: ViewWidgetInterface, workspace: GUIWorkspac
         g2.setColor(palette.canvas)
         g2.fillRect(0, 0, getWidth, getHeight)
         val simulation = new Rectangle(geometry.simulation)
-        if (!geometry.compact) simulation.y += scrollOffset
         Seq((simulation, "SIMULATION", "Your model, in motion", palette.accent),
             (geometry.controls, "CONTROLS", "Adjust and explore", palette.teal),
             (geometry.analytics, "LIVE ANALYTICS", "Watch the response", palette.violet)).foreach {
