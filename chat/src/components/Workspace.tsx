@@ -206,16 +206,30 @@ export default function Workspace({ mode }: { mode: "web" | "desktop" }) {
       .catch(() => {});
   }, []);
 
+  const llmMisses = useRef(0);
   const refreshLlm = useCallback(() => {
-    setLlmOk(null);
-    fetch("/api/llm")
-      .then((r) => r.json())
-      .then((j) => {
-        setLlmOk(Boolean(j.ok));
-        setLlmInfo({ configured: j.configured !== false, model: String(j.model ?? ""), baseUrl: typeof j.baseUrl === "string" ? j.baseUrl : "" });
-        if (j.configured === false && j.setupSkipped !== true) setSettingsOpen(true);
-      })
-      .catch(() => setLlmOk(false));
+    // One failed probe is usually the provider queueing or rate-limiting while a reply streams. Never flash
+    // "LLM ..." on a poll, and only claim "LLM offline" after the probe fails twice in a row (the retry below).
+    const apply = (j: { ok?: boolean; configured?: boolean; model?: string; baseUrl?: string; setupSkipped?: boolean }) => {
+      const ok = Boolean(j.ok);
+      llmMisses.current = ok ? 0 : llmMisses.current + 1;
+      if (ok || llmMisses.current >= 2) setLlmOk(ok);
+      setLlmInfo({ configured: j.configured !== false, model: String(j.model ?? ""), baseUrl: typeof j.baseUrl === "string" ? j.baseUrl : "" });
+      if (j.configured === false && j.setupSkipped !== true) setSettingsOpen(true);
+    };
+    const attempt = (n: number) => {
+      fetch("/api/llm", { cache: "no-store" })
+        .then((r) => r.json())
+        .then((j) => {
+          if (Boolean(j.ok) || n >= 3) apply(j);
+          else setTimeout(() => attempt(n + 1), n === 1 ? 1200 : 3000);
+        })
+        .catch(() => {
+          if (n >= 3) apply({ ok: false, configured: true });
+          else setTimeout(() => attempt(n + 1), n === 1 ? 1200 : 3000);
+        });
+    };
+    attempt(1);
   }, []);
 
   const skipApiSetup = useCallback(async () => {

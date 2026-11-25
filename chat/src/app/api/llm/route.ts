@@ -62,18 +62,53 @@ function sse(event: string, data: unknown): string {
   return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 }
 
+/** A probe result is reused this long, so a freshly opened chat does not hammer the provider. */
+const PROBE_TTL_MS = 20_000;
+/**
+ * After a successful probe, a failing one is reported as reachable-but-busy instead of offline. Providers queue
+ * and rate-limit: while a long model build is streaming, the extra /models request is exactly the one that gets
+ * refused, and telling the user "LLM offline" while a reply is arriving is wrong. Ten minutes of grace keeps the
+ * badge honest (a key that was revoked or a host that went away still shows offline after the next window).
+ */
+const PROBE_GRACE_MS = 10 * 60_000;
+type Probe = { ok: boolean; at: number; lastOkAt: number };
+const probes = new Map<string, Probe>();
+
 export async function GET() {
   const uid = await getUid().catch(() => null);
   if (!uid) return Response.json({ error: "unauthorized" }, { status: 401 });
   const setupSkipped = apiSetupSkipped(uid);
   const cfg = resolveLlm(uid);
   if (!cfg) return Response.json({ ok: false, configured: false, model: "", setupSkipped });
+
+  const now = Date.now();
+  const reply = (probe: Probe) => {
+    const stale = !probe.ok && probe.lastOkAt > 0 && now - probe.lastOkAt < PROBE_GRACE_MS;
+    return Response.json({
+      ok: probe.ok || stale,
+      stale,
+      configured: true,
+      model: cfg.model,
+      baseUrl: cfg.baseUrl,
+      source: cfg.source,
+      setupSkipped,
+      ...(probe.lastOkAt ? { lastOkAt: probe.lastOkAt } : {}),
+    });
+  };
+
+  const cached = probes.get(uid);
+  if (cached && now - cached.at < PROBE_TTL_MS) return reply(cached);
+
   try {
     await assertAllowedEndpoint(cfg.baseUrl);
     const r = await fetch(modelsUrl(cfg), { headers: protocolHeaders(cfg, uid), signal: AbortSignal.timeout(8000), redirect: "error" });
-    return Response.json({ ok: r.ok, configured: true, model: cfg.model, baseUrl: cfg.baseUrl, source: cfg.source, setupSkipped });
+    const probe: Probe = { ok: r.ok, at: now, lastOkAt: r.ok ? now : (cached?.lastOkAt ?? 0) };
+    probes.set(uid, probe);
+    return reply(probe);
   } catch {
-    return Response.json({ ok: false, configured: true, model: cfg.model, baseUrl: cfg.baseUrl, source: cfg.source, setupSkipped });
+    const probe: Probe = { ok: false, at: now, lastOkAt: cached?.lastOkAt ?? 0 };
+    probes.set(uid, probe);
+    return reply(probe);
   }
 }
 
