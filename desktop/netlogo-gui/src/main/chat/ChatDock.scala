@@ -2,16 +2,22 @@
 
 package org.nlogo.chat
 
-import java.awt.{ BorderLayout, Component, Dimension, Font, KeyboardFocusManager }
+import java.awt.{ BorderLayout, Component, Cursor, Dimension, Font, KeyboardFocusManager }
+import java.awt.event.{ MouseAdapter, MouseEvent }
 import javax.swing.{ BorderFactory, JLabel, JPanel, SwingUtilities }
 
+import org.nlogo.core.NetLogoPreferences
 import org.nlogo.swing.Button
 import org.nlogo.theme.{ InterfaceColors, ThemeSync }
 
 /** Swing controls around the live chat. Collapse only changes the visibility of its containing panel. */
 final class ChatDock(content: Component, initiallyCollapsed: Boolean, saveCollapsed: Boolean => Unit)
 extends JPanel(new BorderLayout) with ThemeSync {
-  private val expandedWidth = 460
+  private val minExpandedWidth = 340
+  private val maxExpandedWidth = 900
+  /** Width the user dragged the dock to; remembered across sessions. */
+  private var expandedWidth: Int =
+    NetLogoPreferences.getDouble("memosim.chat.width", 460).toInt.max(minExpandedWidth).min(maxExpandedWidth)
   private val railWidth = 38
   private var collapsed = initiallyCollapsed
   private var wide = false
@@ -46,12 +52,68 @@ extends JPanel(new BorderLayout) with ThemeSync {
   rail.add(showButton, BorderLayout.NORTH)
   rail.setVisible(collapsed)
 
+  private var dragStartX = 0
+  private var dragStartWidth = 0
+  private val handleWidth = 10
+
+  private def beginResize(e: MouseEvent): Unit = {
+    dragStartX = e.getXOnScreen
+    dragStartWidth = expandedWidth
+  }
+
+  private def continueResize(e: MouseEvent): Unit = {
+    val next = (dragStartWidth + (dragStartX - e.getXOnScreen)).max(minExpandedWidth).min(maxExpandedWidth)
+    if (next != expandedWidth) {
+      expandedWidth = next
+      revalidate()
+      Option(getParent).foreach(_.revalidate())
+      repaint()
+    }
+  }
+
+  private def endResize(): Unit =
+    NetLogoPreferences.putDouble("memosim.chat.width", expandedWidth.toDouble)
+
+  /** The drag strip on the dock's left edge; it draws a hairline so the splitter is discoverable. */
+  private val resizeHandle = new JPanel(new BorderLayout) {
+    setOpaque(false)
+    setPreferredSize(new Dimension(handleWidth, 0))
+    setCursor(Cursor.getPredefinedCursor(Cursor.E_RESIZE_CURSOR))
+    setToolTipText("Drag to resize the chat")
+    override def paintComponent(g: java.awt.Graphics): Unit = {
+      super.paintComponent(g)
+      g.setColor(InterfaceColors.toolbarSeparator())
+      g.drawLine(handleWidth / 2, 0, handleWidth / 2, getHeight)
+    }
+    private val drag = new MouseAdapter {
+      override def mousePressed(e: MouseEvent): Unit = beginResize(e)
+      override def mouseDragged(e: MouseEvent): Unit = continueResize(e)
+      override def mouseReleased(e: MouseEvent): Unit = endResize()
+    }
+    addMouseListener(drag)
+    addMouseMotionListener(drag)
+  }
+
+  // Second chance at the same gesture: a press within a few pixels of the left edge also starts a resize, in case
+  // the strip is covered by the page or the pointer lands one pixel outside it.
+  private val edgeDrag = new MouseAdapter {
+    override def mousePressed(e: MouseEvent): Unit = {
+      if (!collapsed && !wide && getComponentCount > 0 && e.getX <= handleWidth) beginResize(e)
+    }
+    override def mouseDragged(e: MouseEvent): Unit = continueResize(e)
+    override def mouseReleased(e: MouseEvent): Unit = endResize()
+  }
+  addMouseListener(edgeDrag)
+  addMouseMotionListener(edgeDrag)
+
+  add(resizeHandle, BorderLayout.WEST)
   add(expanded, BorderLayout.CENTER)
   add(rail, BorderLayout.NORTH)
   content match {
     case panel: ChatPanel => panel.wideHandler = setWide
     case _                =>
   }
+  syncResizeHandle()
   syncTheme()
 
   def isCollapsed: Boolean = collapsed
@@ -66,6 +128,7 @@ extends JPanel(new BorderLayout) with ThemeSync {
       collapsed = value
       expanded.setVisible(!collapsed)
       rail.setVisible(collapsed)
+      syncResizeHandle()
       revalidate()
       repaint()
 
@@ -78,6 +141,9 @@ extends JPanel(new BorderLayout) with ThemeSync {
       saveCollapsed(collapsed)
     }
   }
+
+  private def syncResizeHandle(): Unit =
+    resizeHandle.setVisible(!collapsed && !wide)
 
   override def getPreferredSize: Dimension =
     new Dimension(
@@ -109,6 +175,7 @@ extends JPanel(new BorderLayout) with ThemeSync {
       hiddenNeighbours.foreach(_.setVisible(true))
       hiddenNeighbours = Nil
     }
+    syncResizeHandle()
     syncEscape(value)
     revalidate()
     Option(getParent).foreach(_.revalidate())
