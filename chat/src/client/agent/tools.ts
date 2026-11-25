@@ -53,6 +53,15 @@ export function createTools(bridge: ModelEngine, mc: ModelController, session: A
         questions: z.union([z.array(z.string()), z.string()]).default([]),
       }),
       run: async (raw: Partial<Record<keyof ModelPlan, unknown>>) => {
+        if (session.intent === "answer")
+          return {
+            ok: false,
+            read_only: true,
+            error: "This turn is a question, so no plan may be proposed and the model may not be changed.",
+            next:
+              "Answer in prose. If the question implies a change, say which change you would make and let the user ask for it; " +
+              "then propose_plan is allowed on their next message.",
+          };
         const plan = normalizePlan(raw);
         const problems = planProblems(plan);
         if (problems.length) return { ok: false, errors: problems, hint: "Call propose_plan again with the missing fields filled in." };

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ModelController } from "@/client/model/controller";
 import { createTools } from "@/client/agent/tools";
 import { AgentSession } from "@/client/agent/session";
-import { normalizePlan, needsPlan, planProblems, planToText } from "@/client/agent/plan";
+import { classifyTurn, isQuestion, normalizePlan, needsPlan, planProblems, planToText } from "@/client/agent/plan";
 import type { CompileResult, ModelEngine } from "@/client/engine/types";
 import { WEB_CAPABILITIES } from "@/client/engine/types";
 
@@ -76,6 +76,77 @@ describe("needsPlan", () => {
   it("respects the user's toggle", () => {
     expect(needsPlan("make the slider bigger", false, "always").gate).toBe(true);
     expect(needsPlan("build a new predator prey model", false, "off").gate).toBe(false);
+  });
+});
+
+describe("classifyTurn", () => {
+  it("treats a question as a question, even when it mentions simulating", () => {
+    const d = classifyTurn("why does the simulation collapse at tick 80?", false, "auto");
+    expect(d.intent).toBe("answer");
+    expect(d.gate).toBe(false);
+  });
+  it("does not gate a long question", () => {
+    const long =
+      "I ran the model twice and the second run ended with almost no lodgings left, so can you explain which rule " +
+      "is responsible for that, and what the war-intensity slider is doing to the occupancy numbers over time?";
+    expect(classifyTurn(long, false, "auto").intent).toBe("answer");
+    expect(classifyTurn(long, false, "auto").gate).toBe(false);
+  });
+  it("recognises change requests phrased as questions", () => {
+    const d = classifyTurn("can you add a slider for the marketing budget?", false, "auto");
+    expect(d.intent).toBe("edit");
+  });
+  it("keeps the gate for a structural request and for an empty model", () => {
+    expect(classifyTurn("build a model of rumor spreading", false, "auto").gate).toBe(true);
+    expect(classifyTurn("change the price", true, "auto").gate).toBe(true);
+  });
+  it("lets a small edit through", () => {
+    const d = classifyTurn("rename sheep to herbivores", false, "auto");
+    expect(d.intent).toBe("edit");
+    expect(d.gate).toBe(false);
+  });
+  it("isQuestion separates statements from questions", () => {
+    expect(isQuestion("what is the mean wealth?")).toBe(true);
+    expect(isQuestion("the model is too slow")).toBe(false);
+    expect(isQuestion("make the chart a histogram")).toBe(false);
+  });
+});
+
+describe("a question turn is read-only", () => {
+  it("refuses writes and plan proposals, and says what to do instead", async () => {
+    const { session, tool } = setup("why did the population collapse after tick 80?");
+    expect(session.intent).toBe("answer");
+
+    const write = (await tool("write_model").run({ code: "to setup\nend", widgets: [] })) as {
+      ok: boolean;
+      read_only?: boolean;
+      next?: string;
+    };
+    expect(write.ok).toBe(false);
+    expect(write.read_only).toBe(true);
+    expect(String(write.next)).toMatch(/answer/i);
+
+    const plan = (await tool("propose_plan").run({ understanding: "x", approach: "y", agents: ["a"], rules: ["b"] })) as {
+      ok: boolean;
+      read_only?: boolean;
+    };
+    expect(plan.ok).toBe(false);
+    expect(plan.read_only).toBe(true);
+  });
+
+  it("still allows reading and running", async () => {
+    const { tool } = setup("what does mean-wealth report?");
+    const got = (await tool("get_model").run({})) as { code: string };
+    expect(got.code).toBeTruthy();
+    const ran = (await tool("run").run({ commands: "show 1 + 1" })) as { ok: boolean };
+    expect(ran.ok).toBe(true);
+  });
+
+  it("a change request is not read-only", async () => {
+    const { session } = setup("rename sheep to herbivores");
+    expect(session.intent).not.toBe("answer");
+    const blocked = session.guardWrite({ code: "x", widgets: [], world: {} } as never);
+    expect(blocked?.read_only).toBeUndefined();
   });
 });
 

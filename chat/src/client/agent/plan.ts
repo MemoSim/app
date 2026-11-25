@@ -41,22 +41,55 @@ export const EMPTY_PLAN: ModelPlan = {
 
 export type GateDecision = { gate: boolean; reason: string };
 
-/**
- * Whether a turn needs an approved plan before the model may be written.
- *
- * "auto" is the default: a new (empty) model always needs one, and so does a request that reads as a
- * structural change. Small tweaks ("make the slider 10-20", "call it wolves instead of wolves2") go
- * straight through, because asking for a plan there is pure friction.
- */
-export function needsPlan(text: string, codeEmpty: boolean, mode: PlanMode): GateDecision {
-  if (mode === "off") return { gate: false, reason: "" };
-  if (mode === "always") return { gate: true, reason: "every change is confirmed first" };
+/** What the user's turn actually asks for. */
+export type TurnIntent = "answer" | "edit" | "build";
+
+export type TurnDecision = GateDecision & { intent: TurnIntent };
+
+/** A turn that only asks something. It may read the model and run it, never change it. */
+export function isQuestion(text: string): boolean {
   const t = text.trim();
-  if (codeEmpty) return { gate: true, reason: "the model is empty, so this is a design decision" };
-  if (STRUCTURAL.test(t)) return { gate: true, reason: "the request changes how the model works" };
-  if (t.length > 160) return { gate: true, reason: "the request is long enough to be misunderstood" };
-  return { gate: false, reason: "" };
+  if (!t) return false;
+  if (EDIT_VERB.test(t)) return false; // "can you add a slider?" is a change request wearing a question mark
+  return QUESTION_START.test(t) || /\?\s*$/.test(t) || QUESTION_HINT.test(t);
 }
+
+/**
+ * Classify a turn before anything is built, and decide whether a plan is needed.
+ *
+ * The chat used to gate on keywords and on message length, so "why does the simulation collapse at tick
+ * 80?" asked for a plan, and a long question did too. A question is now simply a question: the turn is
+ * read-only (see AgentSession.guardWrite), it answers and may run the model, and no plan is proposed.
+ */
+export function classifyTurn(text: string, codeEmpty: boolean, mode: PlanMode): TurnDecision {
+  const t = text.trim();
+  const question = isQuestion(t);
+  if (question) return { intent: "answer", gate: false, reason: "" };
+
+  const build = codeEmpty || STRUCTURAL.test(t);
+  const intent: TurnIntent = build ? "build" : "edit";
+  if (mode === "off") return { intent, gate: false, reason: "" };
+  if (mode === "always") return { intent, gate: true, reason: "every change is confirmed first" };
+  if (codeEmpty) return { intent, gate: true, reason: "the model is empty, so this is a design decision" };
+  if (STRUCTURAL.test(t)) return { intent, gate: true, reason: "the request changes how the model works" };
+  if (t.length > 160) return { intent, gate: true, reason: "the request is long enough to be misunderstood" };
+  return { intent, gate: false, reason: "" };
+}
+
+/** Whether a turn needs an approved plan before the model may be written (kept for callers of the old API). */
+export function needsPlan(text: string, codeEmpty: boolean, mode: PlanMode): GateDecision {
+  const d = classifyTurn(text, codeEmpty, mode);
+  return { gate: d.gate, reason: d.reason };
+}
+
+const QUESTION_START =
+  /^(what|why|how|when|where|which|who|is|are|was|were|does|do|did|can|could|should|would|will|has|have|explain|describe|tell me|show me|summari[sz]e|compare|interpret|clarify|walk me through)\b/i;
+
+const QUESTION_HINT = /(\bexplain\b|\bdescribe\b|\bwhy\b|\bwhat does .* mean\b|\bwalk me through\b|\bsummarise\b|\bsummarize\b)/i;
+
+/** Verbs that turn a sentence into a change request, even when it is phrased as a question. */
+const EDIT_VERB =
+  /\b(add|remove|delete|change|set|update|rename|increase|decrease|make|fix|tweak|adjust|move|resize|replace|switch|convert|insert|append|plot|chart|edit|modify|reorder|relabel|plot|turn (it|that|this))\b/i;
 
 const STRUCTURAL =
   /\b(new model|from scratch|another model|redesign|restructure|rewrite|rebuild|build (a|me|an?)|make (a|me|an?)|model the|simulate|convert|experiment|behaviorspace|sweep|calibrat|scenario|sensitivity|parameter space)\b/i;

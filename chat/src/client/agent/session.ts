@@ -8,7 +8,7 @@
  */
 
 import type { ModelSpec } from "../model/spec";
-import { EMPTY_PLAN, needsPlan, type ModelPlan, type PlanMode } from "./plan";
+import { classifyTurn, EMPTY_PLAN, type ModelPlan, type PlanMode, type TurnIntent } from "./plan";
 
 export type PlanStatus = "none" | "proposed" | "approved";
 
@@ -35,6 +35,8 @@ export type WriteBlock = {
   ok: false;
   needs_plan?: true;
   locked?: true;
+  /** The turn is a question: nothing may be written, no plan may be proposed. */
+  read_only?: true;
   error: string;
   next: string;
 };
@@ -48,6 +50,8 @@ export class AgentSession {
   planStatus: PlanStatus = "none";
   gateActive = false;
   gateReason = "";
+  /** What this turn asks for: answer something, or change the model. */
+  intent: TurnIntent = "edit";
   /** True for an automatic repair turn: those must always be able to edit, or a broken model never heals. */
   exempt = false;
   /** Set while an approved experiment waits to run; cleared by the user or by the run itself. */
@@ -70,10 +74,11 @@ export class AgentSession {
     this.plan = continuing ? this.plan : null;
     if (/^\[approved plan/i.test(t)) this.planStatus = "approved";
     if (/^\[plan revision/i.test(t)) this.planStatus = "proposed";
-    const decision = needsPlan(t, input.spec.code.trim() === "", input.mode);
+    const decision = classifyTurn(t, input.spec.code.trim() === "", input.mode);
+    this.intent = continuing ? "build" : decision.intent;
     this.gateActive = decision.gate && this.planStatus !== "approved";
     this.gateReason = decision.reason;
-    this.trace.push({ at: Date.now(), event: "turn", detail: `${input.mode} gate=${this.gateActive} ${decision.reason}` });
+    this.trace.push({ at: Date.now(), event: "turn", detail: `${input.mode} intent=${this.intent} gate=${this.gateActive} ${decision.reason}` });
     if (this.trace.length > 60) this.trace.shift();
   }
 
@@ -102,6 +107,19 @@ export class AgentSession {
   /** Block model writes until the plan is approved (or the gate does not apply to this turn). */
   guardWrite(spec: ModelSpec): WriteBlock | null {
     if (this.exempt) return null;
+    if (this.intent === "answer") {
+      return {
+        ok: false,
+        read_only: true,
+        error:
+          "This turn is a QUESTION, not a change request: the model must not be modified. " +
+          "Read-only tools (get_model, run, report, test_model, run_experiment, export_model) are available.",
+        next:
+          "Answer the question in prose. Do not call propose_plan and do not retry the edit. " +
+          "If answering really requires changing the model, say so in one sentence and let the user ask for that change, " +
+          "so they can approve it first.",
+      };
+    }
     if (this.pin) {
       return {
         ok: false,
