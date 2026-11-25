@@ -6,23 +6,24 @@ package org.nlogo.app.interfacetab
 import java.awt.{ Dimension, Graphics, Graphics2D, Font, Point, Rectangle, RenderingHints }
 import java.awt.event.{ ActionEvent, FocusEvent, FocusListener, KeyEvent }
 import java.awt.image.BufferedImage
-import javax.swing.{ AbstractAction, JScrollPane, JViewport, Scrollable, SwingConstants, SwingUtilities }
+import javax.swing.{ AbstractAction, JViewport, Scrollable, SwingConstants }
 
 import org.nlogo.api.{ Exceptions, Version }
 import org.nlogo.app.common.{ FileActions, UndoRedoActions },
   FileActions.ExportInterfaceAction
 import org.nlogo.awt.Images
 import org.nlogo.core.{
-  AgentKind, I18N, Button => CoreButton, Chart => CoreChart, Chooser => CoreChooser, InputBox => CoreInputBox,
-  Monitor => CoreMonitor, Output => CoreOutput, Plot => CorePlot, Slider => CoreSlider, Switch => CoreSwitch,
-  TextBox => CoreTextBox, View => CoreView, Widget => CoreWidget }
+  AgentKind, I18N, Button => CoreButton, Chooser => CoreChooser, InputBox => CoreInputBox, Monitor => CoreMonitor,
+  Output => CoreOutput, Plot => CorePlot, Slider => CoreSlider, Switch => CoreSwitch, TextBox => CoreTextBox,
+  Chart => CoreChart,
+  View => CoreView, Widget => CoreWidget }
 import org.nlogo.editor.EditorArea
 import org.nlogo.log.LogManager
 import org.nlogo.swing.{ ClipboardUtils, MenuItem, PopupMenu }
 import org.nlogo.theme.{ DarkTheme, InterfaceColors }
-import org.nlogo.window.{ AutoIndentHandler, ButtonWidget, ChartWidget, ChooserWidget, Editable, EditDialogFactory,
+import org.nlogo.window.{ AutoIndentHandler, ButtonWidget, ChooserWidget, Editable, EditDialogFactory,
                           Events => WindowEvents, GUIWorkspace, InputBoxWidget, InterfaceGlobalWidget, InterfaceMode,
-                          MonitorWidget, PlotWidget, SliderWidget, SwitchWidget, ViewWidget, ViewWidgetInterface,
+                          ChartWidget, MonitorWidget, PlotWidget, SliderWidget, SwitchWidget, ViewWidget, ViewWidgetInterface,
                           Widget, WidgetInfo, WidgetRegistry },
   WindowEvents.{ CompileAllEvent, LoadBeginEvent, LoadWidgetsEvent, RemoveConstraintEvent, WidgetRemovedEvent }
 import org.nlogo.workspace.Evaluator
@@ -38,8 +39,6 @@ class InterfacePanel(val viewWidget: ViewWidgetInterface, workspace: GUIWorkspac
   private var loadingDashboard = false
   private var observedViewport: Option[JViewport] = None
   private var viewportListener: Option[javax.swing.event.ChangeListener] = None
-  private var lastViewPosition = Int.MinValue
-  private var viewportUpdatePending = false
 
   def setDashboardEnabled(enabled: Boolean): Unit = {
     dashboardEnabled = enabled
@@ -104,25 +103,11 @@ class InterfacePanel(val viewWidget: ViewWidgetInterface, workspace: GUIWorkspac
   private def columnWidth(widgets: Seq[WidgetWrapper], default: Int): Int =
     widgets.map(_.getMinimumSize.width + 24).foldLeft(zoom(default))(_.max(_))
 
-  /** The viewport extent loses the width/height of a scroll bar the moment that bar appears, and the dashboard
-    * geometry is computed from the extent - so a bar appearing changed the layout, which toggled the bar again and
-    * the pane visibly vibrated while scrolling. Fold the visible bar sizes back in, so the geometry only depends on
-    * the size the user actually sees, no matter which bars happen to be showing. */
-  private def stableExtent: Dimension = getParent match {
-    case viewport: JViewport =>
-      val extent = viewport.getExtentSize
-      Option(SwingUtilities.getAncestorOfClass(classOf[JScrollPane], viewport)) match {
-        case Some(pane: JScrollPane) =>
-          val vbar = Option(pane.getVerticalScrollBar).filter(_.isVisible).map(_.getWidth).getOrElse(0)
-          val hbar = Option(pane.getHorizontalScrollBar).filter(_.isVisible).map(_.getHeight).getOrElse(0)
-          new Dimension(extent.width + vbar, extent.height + hbar)
-        case _ => extent
-      }
-    case _ => getSize
-  }
-
   private def dashboardGeometry: MemoSimLayout.Dashboard = {
-    val extent = stableExtent
+    val extent = getParent match {
+      case viewport: JViewport => viewport.getExtentSize
+      case _ => getSize
+    }
     MemoSimLayout.dashboard(extent, columnWidth(controls, 260), columnWidth(analytics, 320),
       controls.map(presentationHeight), analytics.map(presentationHeight))
   }
@@ -146,24 +131,9 @@ class InterfacePanel(val viewWidget: ViewWidgetInterface, workspace: GUIWorkspac
         for (oldViewport <- observedViewport; listener <- viewportListener)
           oldViewport.removeChangeListener(listener)
         val listener = new javax.swing.event.ChangeListener {
-          // Re-laying out on every viewport event (including the extent changes our own layout causes) made the
-          // pane stutter while scrolling. Only a real scroll needs a new layout, and only once per event burst.
           override def stateChanged(e: javax.swing.event.ChangeEvent): Unit = {
-            val y = viewport.getViewPosition.y
-            if (y != lastViewPosition) {
-              lastViewPosition = y
-              if (!viewportUpdatePending) {
-                viewportUpdatePending = true
-                SwingUtilities.invokeLater(() =>
-                  SwingUtilities.invokeLater(() => {
-                    viewportUpdatePending = false
-                    revalidate()
-                    repaint()
-                  }))
-              }
-            } else {
-              repaint()
-            }
+            revalidate()
+            repaint()
           }
         }
         viewport.addChangeListener(listener)
