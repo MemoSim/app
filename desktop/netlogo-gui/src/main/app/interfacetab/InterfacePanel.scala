@@ -3,17 +3,17 @@
 
 package org.nlogo.app.interfacetab
 
-import java.awt.{ Cursor, Dimension, Graphics, Graphics2D, Font, Point, Rectangle, RenderingHints }
-import java.awt.event.{ ActionEvent, FocusEvent, FocusListener, KeyEvent, MouseEvent }
+import java.awt.{ Dimension, Graphics, Graphics2D, Font, Point, Rectangle, RenderingHints }
+import java.awt.event.{ ActionEvent, FocusEvent, FocusListener, KeyEvent }
 import java.awt.image.BufferedImage
-import javax.swing.{ AbstractAction, JPanel, JScrollPane, JViewport, ScrollPaneConstants, Scrollable, SwingConstants }
+import javax.swing.{ AbstractAction, JScrollPane, JViewport, Scrollable, SwingConstants, SwingUtilities }
 
 import org.nlogo.api.{ Exceptions, Version }
 import org.nlogo.app.common.{ FileActions, UndoRedoActions },
   FileActions.ExportInterfaceAction
 import org.nlogo.awt.Images
 import org.nlogo.core.{
-  AgentKind, I18N, NetLogoPreferences, Button => CoreButton, Chart => CoreChart, Chooser => CoreChooser, InputBox => CoreInputBox,
+  AgentKind, I18N, Button => CoreButton, Chart => CoreChart, Chooser => CoreChooser, InputBox => CoreInputBox,
   Monitor => CoreMonitor, Output => CoreOutput, Plot => CorePlot, Slider => CoreSlider, Switch => CoreSwitch,
   TextBox => CoreTextBox, View => CoreView, Widget => CoreWidget }
 import org.nlogo.editor.EditorArea
@@ -36,49 +36,14 @@ class InterfacePanel(val viewWidget: ViewWidgetInterface, workspace: GUIWorkspac
 
   private var dashboardEnabled = true
   private var loadingDashboard = false
-  /** Column shares the user sets by dragging the dividers between the dashboard columns. */
-  private var simulationFraction =
-    NetLogoPreferences.getDouble("memosim.dashboard.simulation", MemoSimLayout.DefaultSimulationFraction)
-  private var controlsFraction =
-    NetLogoPreferences.getDouble("memosim.dashboard.controls", MemoSimLayout.DefaultControlsFraction)
-  private var draggedDivider: Option[Int] = None
-
-  /** The controls and analytics columns scroll inside their own panes; the simulation card never scrolls. */
-  private val controlsContent = new JPanel(null)
-  private val analyticsContent = new JPanel(null)
-  private val controlsScroll = columnScroll(controlsContent)
-  private val analyticsScroll = columnScroll(analyticsContent)
-
-  private def columnScroll(content: JPanel): JScrollPane = {
-    content.setOpaque(false)
-    val pane = new JScrollPane(content,
-      ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER)
-    pane.setOpaque(false)
-    pane.setBorder(null)
-    pane.getViewport.setOpaque(false)
-    pane.getVerticalScrollBar.setUnitIncrement(20)
-    pane.setVisible(false)
-    pane
-  }
+  private var observedViewport: Option[JViewport] = None
+  private var viewportListener: Option[javax.swing.event.ChangeListener] = None
+  private var lastViewPosition = Int.MinValue
+  private var viewportUpdatePending = false
 
   def setDashboardEnabled(enabled: Boolean): Unit = {
     dashboardEnabled = enabled
-    if (!dashboardActive) releaseDashboard()
-    revalidate()
-    repaint()
-  }
-
-  /** Hand every widget back to the plain panel and restore the bounds the model saved. */
-  private def releaseDashboard(): Unit = {
-    Seq(controlsScroll, analyticsScroll).foreach(pane => if (pane.getParent != null) remove(pane))
-    Seq(controlsScroll, analyticsScroll).foreach(_.setVisible(false))
-    wrappers.foreach { wrapper =>
-      if (wrapper.getParent ne this) {
-        Option(wrapper.getParent).foreach(_.remove(wrapper))
-        add(wrapper)
-      }
-    }
-    restoreWidgetBounds()
+    if (!dashboardActive) restoreWidgetBounds()
     revalidate()
     repaint()
   }
@@ -87,8 +52,7 @@ class InterfacePanel(val viewWidget: ViewWidgetInterface, workspace: GUIWorkspac
     dashboardEnabled && !loadingDashboard && interfaceMode == InterfaceMode.Interact && !Version.is3D
 
   private def wrappers: Seq[WidgetWrapper] =
-    (getComponents ++ controlsContent.getComponents ++ analyticsContent.getComponents)
-      .collect { case w: WidgetWrapper => w }.toSeq
+    getComponents.collect { case w: WidgetWrapper => w }.toSeq
 
   private def restoreWidgetBounds(): Unit =
     wrappers.foreach { wrapper =>
@@ -101,7 +65,7 @@ class InterfacePanel(val viewWidget: ViewWidgetInterface, workspace: GUIWorkspac
     }
 
   override def setInterfaceMode(mode: InterfaceMode, focus: Boolean): Unit = {
-    if (dashboardActive && mode != InterfaceMode.Interact) releaseDashboard()
+    if (dashboardActive && mode != InterfaceMode.Interact) restoreWidgetBounds()
     super.setInterfaceMode(mode, focus)
   }
 
@@ -140,156 +104,100 @@ class InterfacePanel(val viewWidget: ViewWidgetInterface, workspace: GUIWorkspac
   private def columnWidth(widgets: Seq[WidgetWrapper], default: Int): Int =
     widgets.map(_.getMinimumSize.width + 24).foldLeft(zoom(default))(_.max(_))
 
-  /** Size the dashboard lays itself out in. The panel tracks the viewport in dashboard mode, so this is simply the
-    * visible area - no scroll bar can change it, which is what used to make the geometry oscillate. */
+  /** The viewport extent loses the width/height of a scroll bar the moment that bar appears, and the dashboard
+    * geometry is computed from the extent - so a bar appearing changed the layout, which toggled the bar again and
+    * the pane visibly vibrated while scrolling. Fold the visible bar sizes back in, so the geometry only depends on
+    * the size the user actually sees, no matter which bars happen to be showing. */
   private def stableExtent: Dimension = getParent match {
-    case viewport: JViewport => viewport.getExtentSize
-    case _                   => getSize
+    case viewport: JViewport =>
+      val extent = viewport.getExtentSize
+      Option(SwingUtilities.getAncestorOfClass(classOf[JScrollPane], viewport)) match {
+        case Some(pane: JScrollPane) =>
+          val vbar = Option(pane.getVerticalScrollBar).filter(_.isVisible).map(_.getWidth).getOrElse(0)
+          val hbar = Option(pane.getHorizontalScrollBar).filter(_.isVisible).map(_.getHeight).getOrElse(0)
+          new Dimension(extent.width + vbar, extent.height + hbar)
+        case _ => extent
+      }
+    case _ => getSize
   }
 
   private def dashboardGeometry: MemoSimLayout.Dashboard = {
     val extent = stableExtent
-    MemoSimLayout.dashboard(extent, simulationFraction, controlsFraction,
-      columnWidth(controls, 260), columnWidth(analytics, 320),
+    MemoSimLayout.dashboard(extent, columnWidth(controls, 260), columnWidth(analytics, 320),
       controls.map(presentationHeight), analytics.map(presentationHeight))
-  }
-
-  private def saveFractions(): Unit = {
-    NetLogoPreferences.putDouble("memosim.dashboard.simulation", simulationFraction)
-    NetLogoPreferences.putDouble("memosim.dashboard.controls", controlsFraction)
-  }
-
-  private def resetFractions(): Unit = {
-    simulationFraction = MemoSimLayout.DefaultSimulationFraction
-    controlsFraction = MemoSimLayout.DefaultControlsFraction
-    saveFractions()
-    revalidate()
-    repaint()
-  }
-
-  private def dividerAt(x: Int): Option[Int] = {
-    val geometry = dashboardGeometry
-    if (geometry.compact) None
-    else geometry.dividers.zipWithIndex.find { case (dx, _) => math.abs(dx - x) <= 6 }.map(_._2)
-  }
-
-  private def applyDivider(index: Int, x: Int): Unit = {
-    val geometry = dashboardGeometry
-    val fraction = MemoSimLayout.fractionAt(index, x, geometry.size.width, geometry.simulation.width)
-    val clamped = math.max(0.12, math.min(0.72, fraction))
-    if (index == 0) simulationFraction = clamped else controlsFraction = clamped
-    revalidate()
-    repaint()
   }
 
   override def getPreferredSize: Dimension =
     if (dashboardActive) dashboardGeometry.size else super.getPreferredSize
 
   override def getPreferredScrollableViewportSize: Dimension = getPreferredSize
-  /** In dashboard mode the layout fills the viewport exactly and the two right columns scroll internally, so the
-    * outer scroll pane never moves - that is what keeps the simulation card in place without moving components. */
-  override def getScrollableTracksViewportWidth: Boolean = dashboardActive
-  override def getScrollableTracksViewportHeight: Boolean = dashboardActive
+  override def getScrollableTracksViewportWidth: Boolean =
+    dashboardActive && getParent != null && getParent.getWidth >= dashboardGeometry.size.width
+  override def getScrollableTracksViewportHeight: Boolean =
+    dashboardActive && getParent != null && getParent.getHeight >= dashboardGeometry.size.height
   override def getScrollableUnitIncrement(r: Rectangle, orientation: Int, direction: Int): Int = 20
   override def getScrollableBlockIncrement(r: Rectangle, orientation: Int, direction: Int): Int =
     if (orientation == SwingConstants.VERTICAL) r.height else r.width
 
-  // ---- draggable column dividers ------------------------------------------
-
-  override def mousePressed(e: MouseEvent): Unit = {
-    val grab = if (dashboardActive && interfaceMode == InterfaceMode.Interact) dividerAt(e.getX) else None
-    grab match {
-      case Some(index) =>
-        draggedDivider = Some(index)
-        repaint()
-      case None => super.mousePressed(e)
-    }
-  }
-
-  override def mouseDragged(e: MouseEvent): Unit = draggedDivider match {
-    case Some(index) => applyDivider(index, e.getX)
-    case None        => super.mouseDragged(e)
-  }
-
-  override def mouseReleased(e: MouseEvent): Unit = draggedDivider match {
-    case Some(_) =>
-      draggedDivider = None
-      saveFractions()
-      repaint()
-    case None => super.mouseReleased(e)
-  }
-
-  override def mouseMoved(e: MouseEvent): Unit = {
-    val overDivider = dashboardActive && interfaceMode == InterfaceMode.Interact && dividerAt(e.getX).isDefined
-    if (overDivider) setCursor(Cursor.getPredefinedCursor(Cursor.E_RESIZE_CURSOR))
-    else {
-      if (getCursor ne Cursor.getDefaultCursor) setCursor(Cursor.getDefaultCursor)
-      super.mouseMoved(e)
-    }
-  }
-
   override def doLayout(): Unit = {
     super.doLayout()
+    getParent match {
+      case viewport: JViewport if !observedViewport.contains(viewport) =>
+        for (oldViewport <- observedViewport; listener <- viewportListener)
+          oldViewport.removeChangeListener(listener)
+        val listener = new javax.swing.event.ChangeListener {
+          // Re-laying out on every viewport event (including the extent changes our own layout causes) made the
+          // pane stutter while scrolling. Only a real scroll needs a new layout, and only once per event burst.
+          override def stateChanged(e: javax.swing.event.ChangeEvent): Unit = {
+            val y = viewport.getViewPosition.y
+            if (y != lastViewPosition) {
+              lastViewPosition = y
+              if (!viewportUpdatePending) {
+                viewportUpdatePending = true
+                SwingUtilities.invokeLater(() =>
+                  SwingUtilities.invokeLater(() => {
+                    viewportUpdatePending = false
+                    revalidate()
+                    repaint()
+                  }))
+              }
+            } else {
+              repaint()
+            }
+          }
+        }
+        viewport.addChangeListener(listener)
+        observedViewport = Some(viewport)
+        viewportListener = Some(listener)
+      case _ =>
+    }
     if (dashboardActive) {
       val geometry = dashboardGeometry
       wrappers.foreach(_.setVisible(true))
-      placeColumn(controls, controlsScroll, controlsContent, geometry.controls, geometry.controlCells)
-      placeColumn(analytics, analyticsScroll, analyticsContent, geometry.analytics, geometry.analyticsCells)
-      placeSimulation(geometry)
-    }
-  }
-
-  /** One dashboard column: its own scroll pane over a null-layout content panel, so long columns scroll inside their
-    * card instead of pushing the page (and the simulation card) around. */
-  private def placeColumn(widgets: Seq[WidgetWrapper], pane: JScrollPane, content: JPanel,
-                          card: Rectangle, cells: Seq[Rectangle]): Unit = {
-    if (pane.getParent == null) add(pane)
-    pane.setVisible(true)
-    val inset = 12
-    val header = 58
-    val width = math.max(60, card.width - inset * 2)
-    val height = math.max(60, card.height - header - 8)
-    pane.setBounds(card.x + inset, card.y + header, width, height)
-    var lowest = 0
-    widgets.zip(cells).foreach { case (wrapper, cell) =>
-      if (wrapper.getParent ne content) {
-        Option(wrapper.getParent).foreach(_.remove(wrapper))
-        content.add(wrapper)
+      def place(widgets: Seq[WidgetWrapper], cells: Seq[Rectangle]): Unit = {
+        widgets.zip(cells).foreach { case (wrapper, cell) =>
+          wrapper.widget match {
+            case monitor: MonitorWidget => monitor.setNumericPresentation(true)
+            case _ =>
+          }
+          wrapper.setBounds(cell)
+        }
       }
-      wrapper.widget match {
-        case monitor: MonitorWidget => monitor.setNumericPresentation(true)
+      place(controls, geometry.controlCells)
+      place(analytics, geometry.analyticsCells)
+      val view = viewWidget.asInstanceOf[ViewWidget]
+      val area = new Rectangle(geometry.simulation)
+      getParent match {
+        case viewport: JViewport if !geometry.compact => area.y += viewport.getViewPosition.y
         case _ =>
       }
-      val localY = cell.y - card.y - header
-      wrapper.setBounds(cell.x - card.x - inset, localY, cell.width, cell.height)
-      lowest = math.max(lowest, localY + cell.height)
+      area.x += 12
+      area.y += 58
+      area.width -= 24
+      area.height -= 70
+      wrappers.find(_.widget == viewWidget).foreach(_.setBounds(MemoSimLayout.fitView(area,
+        workspace.world.worldWidth, workspace.world.worldHeight, new Dimension(view.insetWidth, view.getExtraHeight))))
     }
-    content.setPreferredSize(new Dimension(width, math.max(height, lowest + 8)))
-    content.revalidate()
-    content.repaint()
-  }
-
-  /** The world view sits in the simulation card of this panel. It is never placed inside a scrolling container and
-    * never offset by a scroll position, so it cannot be clipped by one, and leaving dashboard mode restores the
-    * bounds the model saved. */
-  private def placeSimulation(geometry: MemoSimLayout.Dashboard): Unit = {
-    val area = new Rectangle(geometry.simulation)
-    area.x += 12
-    area.y += 58
-    area.width = math.max(80, area.width - 24)
-    area.height = math.max(80, area.height - 58 - 8)
-    val view = viewWidget.asInstanceOf[ViewWidget]
-    val target = MemoSimLayout.fitView(area, workspace.world.worldWidth, workspace.world.worldHeight,
-      new Dimension(view.insetWidth, view.getExtraHeight))
-    wrappers.find(_.widget == viewWidget).foreach { wrapper =>
-      if (wrapper.getParent ne this) {
-        Option(wrapper.getParent).foreach(_.remove(wrapper))
-        add(wrapper)
-      }
-      wrapper.setVisible(true)
-      if (wrapper.getBounds != target) wrapper.setBounds(target)
-    }
-    viewWidget.asInstanceOf[Widget].setVisible(true)
   }
 
   override def paintComponent(g: Graphics): Unit = {
@@ -303,6 +211,10 @@ class InterfacePanel(val viewWidget: ViewWidgetInterface, workspace: GUIWorkspac
         g2.setColor(palette.canvas)
         g2.fillRect(0, 0, getWidth, getHeight)
         val simulation = new Rectangle(geometry.simulation)
+        getParent match {
+          case viewport: JViewport if !geometry.compact => simulation.y += viewport.getViewPosition.y
+          case _ =>
+        }
         Seq((simulation, "SIMULATION", "Your model, in motion", palette.accent),
             (geometry.controls, "CONTROLS", "Adjust and explore", palette.teal),
             (geometry.analytics, "LIVE ANALYTICS", "Watch the response", palette.violet)).foreach {
@@ -318,12 +230,6 @@ class InterfacePanel(val viewWidget: ViewWidgetInterface, workspace: GUIWorkspac
             g2.setColor(palette.secondary)
             g2.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 11))
             g2.drawString(subtitle, area.x + 28, area.y + 42)
-        }
-        if (!geometry.compact) {
-          geometry.dividers.foreach { x =>
-            g2.setColor(if (draggedDivider.isDefined) palette.accent else palette.border)
-            g2.fillRoundRect(x - 1, geometry.controls.y + 26, 4, geometry.controls.height - 52, 4, 4)
-          }
         }
         g2.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 12))
         g2.setColor(palette.secondary)
@@ -398,13 +304,6 @@ class InterfacePanel(val viewWidget: ViewWidgetInterface, workspace: GUIWorkspac
     })).setEnabled(ClipboardUtils.hasWidgets)
 
     // add extra stuff
-    if (dashboardActive) {
-      menu.addSeparator()
-      menu.add(new MenuItem(new AbstractAction(I18N.gui.get("tabs.run.widgets.resetWidths")) {
-        def actionPerformed(e: ActionEvent): Unit = resetFractions()
-      }))
-    }
-
     menu.addSeparator()
     menu.add(new MenuItem(new ExportInterfaceAction(workspace, this)))
 
