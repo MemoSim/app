@@ -25,7 +25,11 @@ object QuickHelp {
    * ~Forrest (4/26/2007)
    */
 
-  private val docsRoot: String = System.getProperty("netlogo.docs.dir")
+  // MemoSim hardening: the packaged app always sets -Dnetlogo.docs.dir, but a launch outside the
+  // launcher (a bare java -cp, an IDE run configuration, a script) leaves it null, and Paths.get(null, ...)
+  // killed startup with a NullPointerException while building the help actions.
+  private val docsRoot: String =
+    Option(System.getProperty("netlogo.docs.dir")).filter(_.nonEmpty).getOrElse(".")
 
   // if we're not in 3D don't load the 3d dictionary words
   // cause we don't need 'em and they'll override the 2d

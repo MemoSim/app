@@ -352,8 +352,18 @@ object AbstractWorkspaceTraits {
 
   trait Extensions { self: AbstractWorkspaceScala =>
     def getExtensionPathMappings(): Map[String, Path] = {
-      val searchPaths = Option(getModelPath).toSeq.map(mp => Paths.get(mp).getParent) ++ Seq(APIEM.extensionsPath)
-      val subDirs = searchPaths.flatMap( (path) => path.toFile.listFiles().filter(_.isDirectory) )
+      // MemoSim hardening: a model path with no parent (a bare file name) and an extensions
+      // directory that is missing or unreadable both yield null here, and File.listFiles()
+      // reports "not a readable directory" as null rather than as an empty array. Upstream
+      // dereferenced both, so launching with -Dnetlogo.extensions.dir unset crashed startup
+      // with a NullPointerException in LoadEndEvent instead of simply finding no extensions.
+      val modelParent =
+        Option(getModelPath).flatMap(mp => Option(Paths.get(mp).getParent)).toSeq
+      val searchPaths = modelParent ++ Seq(APIEM.extensionsPath)
+      val subDirs = searchPaths.filter(_ != null).flatMap { path =>
+        val listed = path.toFile.listFiles()
+        if (listed == null) Seq.empty[File] else listed.filter(_.isDirectory).toSeq
+      }
       subDirs.flatMap( (subDir) => {
         try {
           val maybeFiles = subDir.listFiles()
