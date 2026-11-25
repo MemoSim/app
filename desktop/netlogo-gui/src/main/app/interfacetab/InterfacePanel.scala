@@ -228,7 +228,7 @@ class InterfacePanel(val viewWidget: ViewWidgetInterface, workspace: GUIWorkspac
       }
       place(controls, geometry.controlCells)
       place(analytics, geometry.analyticsCells)
-      pinSimulation(geometry)
+      placeSimulation(geometry)
     }
   }
 
@@ -237,24 +237,30 @@ class InterfacePanel(val viewWidget: ViewWidgetInterface, workspace: GUIWorkspac
     case _                   => 0
   }
 
-  /** The simulation card and its view stay put while the controls and analytics columns scroll. Pinning is done by
-    * moving the one component and repainting, never by re-laying-out the panel: a full layout per scroll event is
-    * what made the pane vibrate. */
-  private def pinSimulation(geometry: MemoSimLayout.Dashboard): Unit = {
-    if (geometry.compact) return
+  /** Places the world view inside the simulation card. In the three-column layout the card is pinned (it follows the
+    * scroll offset, so it stays where it is while the other columns scroll); in the stacked layout it scrolls with
+    * the page like every other card. Both cases must place the view: skipping it in one of them left the world
+    * missing from the Interface tab. */
+  private def placeSimulation(geometry: MemoSimLayout.Dashboard): Unit = {
     val area = new Rectangle(geometry.simulation)
-    area.y += scrollOffset
+    if (!geometry.compact) area.y += scrollOffset
     area.x += 12
     area.y += 58
-    area.width -= 24
-    area.height -= 70
+    area.width = math.max(80, area.width - 24)
+    area.height = math.max(80, area.height - 70)
     val view = viewWidget.asInstanceOf[ViewWidget]
     val target = MemoSimLayout.fitView(area, workspace.world.worldWidth, workspace.world.worldHeight,
       new Dimension(view.insetWidth, view.getExtraHeight))
     wrappers.find(_.widget == viewWidget).foreach { wrapper =>
+      wrapper.setVisible(true)
       if (wrapper.getBounds != target) wrapper.setBounds(target)
     }
+    if (!viewWidget.asInstanceOf[Widget].isVisible) viewWidget.asInstanceOf[Widget].setVisible(true)
   }
+
+  /** Called on scroll: same placement, one component, no re-layout of the panel (that is what vibrated). */
+  private def pinSimulation(geometry: MemoSimLayout.Dashboard): Unit =
+    if (!geometry.compact) placeSimulation(geometry)
 
   private def attachViewportListener(): Unit = {
     getParent match {
