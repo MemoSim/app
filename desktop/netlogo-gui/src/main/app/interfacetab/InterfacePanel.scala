@@ -13,14 +13,14 @@ import org.nlogo.app.common.{ FileActions, UndoRedoActions },
   FileActions.ExportInterfaceAction
 import org.nlogo.awt.Images
 import org.nlogo.core.{
-  AgentKind, I18N, Button => CoreButton, Chooser => CoreChooser, InputBox => CoreInputBox, Monitor => CoreMonitor,
-  Output => CoreOutput, Plot => CorePlot, Slider => CoreSlider, Switch => CoreSwitch, TextBox => CoreTextBox,
-  View => CoreView, Widget => CoreWidget }
+  AgentKind, I18N, Button => CoreButton, Chart => CoreChart, Chooser => CoreChooser, InputBox => CoreInputBox,
+  Monitor => CoreMonitor, Output => CoreOutput, Plot => CorePlot, Slider => CoreSlider, Switch => CoreSwitch,
+  TextBox => CoreTextBox, View => CoreView, Widget => CoreWidget }
 import org.nlogo.editor.EditorArea
 import org.nlogo.log.LogManager
 import org.nlogo.swing.{ ClipboardUtils, MenuItem, PopupMenu }
 import org.nlogo.theme.{ DarkTheme, InterfaceColors }
-import org.nlogo.window.{ AutoIndentHandler, ButtonWidget, ChooserWidget, Editable, EditDialogFactory,
+import org.nlogo.window.{ AutoIndentHandler, ButtonWidget, ChartWidget, ChooserWidget, Editable, EditDialogFactory,
                           Events => WindowEvents, GUIWorkspace, InputBoxWidget, InterfaceGlobalWidget, InterfaceMode,
                           MonitorWidget, PlotWidget, SliderWidget, SwitchWidget, ViewWidget, ViewWidgetInterface,
                           Widget, WidgetInfo, WidgetRegistry },
@@ -303,6 +303,7 @@ class InterfacePanel(val viewWidget: ViewWidgetInterface, workspace: GUIWorkspac
       case c: CoreChooser  => new ChooserWidget(workspace, dialogFactory.colorizer, workspace.getExtensionManager)
       case b: CoreButton   => new ButtonWidget(workspace.world.mainRNG, workspace, dialogFactory.colorizer)
       case p: CorePlot     => PlotWidget(workspace.plotManager, workspace, dialogFactory.colorizer)
+      case c: CoreChart    => new ChartWidget(workspace, workspace, dialogFactory.colorizer)
       case m: CoreMonitor  => new MonitorWidget(workspace.world.auxRNG, workspace, dialogFactory.colorizer)
       case s: CoreSlider =>
         new SliderWidget(workspace.world.auxRNG, workspace, dialogFactory.colorizer, workspace.getExtensionManager) {

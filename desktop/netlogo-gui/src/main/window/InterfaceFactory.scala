@@ -5,7 +5,7 @@ package org.nlogo.window
 import java.awt.Frame
 
 import org.nlogo.core.{ I18N, View => CoreView, Widget => CoreWidget,
-  Button => CoreButton, Chooser => CoreChooser, InputBox => CoreInputBox,
+  Button => CoreButton, Chart => CoreChart, Chooser => CoreChooser, InputBox => CoreInputBox,
   Monitor => CoreMonitor, Output => CoreOutput, Plot => CorePlot, Slider => CoreSlider,
   Switch => CoreSwitch, TextBox => CoreTextBox }
 import org.nlogo.swing.{ Utils, ZoomHelpers }
@@ -23,11 +23,12 @@ object WidgetInfo {
   val input   = WidgetInfo("input", "input.png", () => CoreInputBox(None))
   val monitor = WidgetInfo("monitor", "monitor.png", () => CoreMonitor(None, 0, 0, 0, 0, false, None, 10))
   val plot    = WidgetInfo("plot", "plot.png", () => CorePlot(None))
+  val chart   = WidgetInfo("chart", "plot.png", () => CoreChart(None))
   val output  = WidgetInfo("output", "output.png", () => CoreOutput(0, 0, 0, 0, 13))
   val note    = WidgetInfo("note", "note.png", () => CoreTextBox(None, fontSize = 11))
   val view    = WidgetInfo("view", "view.gif", () => CoreView())
 
-  val primaryInfos: Seq[WidgetInfo] = Seq(button, slider, switch, chooser, input, monitor, plot, output, note)
+  val primaryInfos: Seq[WidgetInfo] = Seq(button, slider, switch, chooser, input, monitor, plot, chart, output, note)
   val hubNetInfos: Seq[WidgetInfo] = Seq(button, slider, switch, chooser, input, monitor, plot, note, view)
 }
 

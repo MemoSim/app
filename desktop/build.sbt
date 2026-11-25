@@ -220,6 +220,8 @@ lazy val netlogo = project.in(file("netlogo-gui")).
   settings(
     name := "NetLogo",
     version := "7.1.0-alpha1",
+    // MemoSim addition: JFreeChart backs the new chart widget (GUI only, additive).
+    libraryDependencies += "org.jfree" % "jfreechart" % "1.5.4",
     isSnapshot := true,
     publishTo := { Some("Cloudsmith API" at "https://maven.cloudsmith.io/netlogo/netlogo/") },
     Compile / mainClass := Some("org.nlogo.app.App"),

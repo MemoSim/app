@@ -19,7 +19,7 @@ const COL_H = 600;
 const GAP = 5;
 
 const SIZE: Record<Widget["kind"], number> = {
-  button: 40, slider: 50, switch: 40, chooser: 60, input: 60, monitor: 60, plot: 200, note: 30, output: 100,
+  button: 40, slider: 50, switch: 40, chooser: 60, input: 60, monitor: 60, plot: 200, chart: 200, note: 30, output: 100,
 };
 
 type Placed = { w: Widget; x: number; y: number; h: number };
@@ -78,6 +78,16 @@ function widgetXml(p: Placed): string {
         })
         .join("\n");
       return `    <plot ${box} display="${esc(w.title)}" xAxis="${esc(w.xLabel)}" yAxis="${esc(w.yLabel)}" xMin="${w.xmin}" xMax="${w.xmax}" yMin="${w.ymin}" yMax="${w.ymax}" autoPlotX="${w.autoplot}" autoPlotY="${w.autoplot}" legend="${w.legend}">\n      <setup></setup>\n      <update></update>\n${pens}\n    </plot>`;
+    }
+    case "chart": {
+      const series = w.series
+        .map((s) => {
+          const color = NL_COLORS[s.color.toLowerCase()] ?? NL_COLORS.black;
+          const label = s.label ? ` display="${esc(s.label)}"` : "";
+          return `      <series color="${color}" mode="0"${label}>${escText(s.reporter)}</series>`;
+        })
+        .join("\n");
+      return `    <chart ${box} display="${esc(w.title)}" chartType="${w.chartType}" xAxis="${esc(w.xLabel)}" yAxis="${esc(w.yLabel)}" xMin="0.0" xMax="0.0" yMin="${w.ymin}" yMax="${w.ymax}" autoPlotX="true" autoPlotY="${w.autoY}" legend="${w.legend}" window="${w.window}">\n${series}\n    </chart>`;
     }
     case "note":
       return `    <note ${box} fontSize="11" markdown="false" backgroundLight="0" backgroundDark="0" textColorLight="-16777216" textColorDark="-1">${escText(w.text)}</note>`;

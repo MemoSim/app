@@ -10,6 +10,7 @@ const FIELD_HINT: Record<string, string> = {
   monitor: "a monitor is ONE reporter expression (no commands, no `set`). For a conditional value use `ifelse-value cond [ a ] [ b ]`.",
   slider: "slider min/max/step must be a number or a single reporter expression.",
   button: "button code is NetLogo COMMANDS such as `setup` or `go`; any procedure it calls must exist in the code tab.",
+  chart: "each chart series reporter is ONE NetLogo REPORTER that reports a NUMBER (no commands, no `plot`); it is evaluated once per tick in observer context. For a distribution across agents, chart counts per group instead of a list.",
 };
 
 export type ApplyResult = { ok: boolean; errors: string[]; note?: string; dictionary?: string };
@@ -25,6 +26,7 @@ function widgetKey(w: Widget): string {
   const id =
     "variable" in w ? w.variable :
     w.kind === "plot" ? w.title :
+    w.kind === "chart" ? w.title :
     w.kind === "monitor" ? w.reporter :
     w.kind === "button" ? w.code :
     w.kind === "note" ? w.text : "";
@@ -95,6 +97,10 @@ export class ModelController {
           if (typeof v === "string" && v.trim() !== "" && Number.isNaN(Number(v))) {
             checks.push({ w, field: f, kind: "reporter", code: v, label: w.variable });
           }
+        }
+      } else if (w.kind === "chart") {
+        for (const s of w.series) {
+          if (s.reporter.trim()) checks.push({ w, field: `series "${s.label || s.reporter}" reporter`, kind: "reporter", code: s.reporter, label: w.title || "chart" });
         }
       } else if (w.kind === "plot") {
         for (const pen of w.pens) {

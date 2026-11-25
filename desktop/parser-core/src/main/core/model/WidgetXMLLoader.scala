@@ -2,7 +2,7 @@
 
 package org.nlogo.core.model
 
-import org.nlogo.core.{ AgentKind, Button, ChooseableBoolean, ChooseableDouble, ChooseableList, ChooseableString,
+import org.nlogo.core.{ AgentKind, Button, Chart, ChartSeries, ChooseableBoolean, ChooseableDouble, ChooseableList, ChooseableString,
                         Chooser, Dump, Horizontal, InputBox, LiteralParser, LogoList, Monitor, NumericInput, Output,
                         Pen, Plot, Slider, StringInput, Switch, TextBox, UpdateMode, Vertical, View, Widget,
                         WorldDimensions, WorldDimensions3D, XMLElement }
@@ -167,6 +167,30 @@ object WidgetXMLLoader {
                     , element.get("textColorLight").map(_.toInt), element.get("textColorDark").map(_.toInt)
                     , element.get("backgroundLight").map(_.toInt), element.get("backgroundDark").map(_.toInt)
                     ))
+
+      case "chart" =>
+        // MemoSim addition: a JFreeChart-backed chart widget (additive; older readers ignore it)
+        val series =
+          element.getChildren("series").map(
+            el =>
+              ChartSeries( source  = el.text
+                         , display = el.get("display")
+                         , color   = el("color", "0").toIntOption.getOrElse(0)
+                         , mode    = el("mode", "0").toIntOption.getOrElse(0)
+                         )
+          ).toList
+        Some(Chart( element.get("display"), toInt(element, "x"), toInt(element, "y")
+                  , toInt(element, "width"), toInt(element, "height")
+                  , element("sizeVersion", "1").toInt == 0
+                  , element("chartType", "line"), element.get("xAxis"), element.get("yAxis")
+                  , element("xMin", "0").toDoubleOption.getOrElse(0.0)
+                  , element("xMax", "0").toDoubleOption.getOrElse(0.0)
+                  , element("yMin", "0").toDoubleOption.getOrElse(0.0)
+                  , element("yMax", "0").toDoubleOption.getOrElse(0.0)
+                  , toBoolean(element, "autoPlotX"), toBoolean(element, "autoPlotY")
+                  , toBoolean(element, "legend"), element("window", "400").toIntOption.getOrElse(400)
+                  , series
+                  ))
 
       case _ => None // ignore other widgets for compatibility with other versions in the future (Isaac B 2/12/25)
 
@@ -348,6 +372,38 @@ object WidgetXMLLoader {
           }
 
         XMLElement("chooser", attributes, "", children)
+
+      case chart: Chart =>
+        // MemoSim addition: a JFreeChart-backed chart widget (additive)
+        val attributes =
+          Map( "x"         -> chart.x.toString
+             , "y"         -> chart.y.toString
+             , "width"     -> chart.width.toString
+             , "height"    -> chart.height.toString
+             , "chartType" -> chart.chartType
+             , "xMin"      -> chart.xmin.toString
+             , "xMax"      -> chart.xmax.toString
+             , "yMin"      -> chart.ymin.toString
+             , "yMax"      -> chart.ymax.toString
+             , "autoPlotX" -> chart.autoX.toString
+             , "autoPlotY" -> chart.autoY.toString
+             , "legend"    -> chart.legendOn.toString
+             , "window"    -> chart.window.toString
+             ) ++
+          ifDefined(chart)(  "display", _.display) ++
+          ifDefined(chart)(    "xAxis", _.xAxis) ++
+          ifDefined(chart)(    "yAxis", _.yAxis) ++
+          (if (chart.oldSize) Map("sizeVersion" -> "0") else Map())
+
+        val series =
+          chart.series.map { s =>
+            val attrs =
+              Map("color" -> s.color.toString, "mode" -> s.mode.toString) ++
+                s.display.map(d => Map("display" -> d)).getOrElse(Map[String, String]())
+            XMLElement("series", attrs, s.source, Seq())
+          }
+
+        XMLElement("chart", attributes, "", series)
 
       case output: Output =>
         val attributes =

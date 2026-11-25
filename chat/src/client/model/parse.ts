@@ -24,6 +24,10 @@ function colorName(n: number): string {
   return "black";
 }
 
+const CHART_TYPES = ["line", "area", "stacked-area", "scatter", "bar", "stacked-bar", "histogram", "box"] as const;
+type ChartType = (typeof CHART_TYPES)[number];
+const chartType = (v: string): ChartType => ((CHART_TYPES as readonly string[]).includes(v) ? (v as ChartType) : "line");
+
 function parseWidget(el: El, id: string): Widget | null {
   const kind = el.tagName;
   const base = { id };
@@ -102,6 +106,26 @@ function parseWidget(el: El, id: string): Widget | null {
         autoplot: el.getAttribute("autoPlotX") === "true" || el.getAttribute("autoPlotY") === "true",
         legend: el.getAttribute("legend") === "true",
         pens,
+      };
+    }
+    case "chart": {
+      const series = kids(el, "series").map((s) => ({
+        reporter: s.textContent || "",
+        label: attr(s, "display", ""),
+        color: colorName(attrNum(s, "color", -16777216)),
+      }));
+      return {
+        ...base, kind: "chart",
+        title: attr(el, "display", ""),
+        chartType: chartType(attr(el, "chartType", "line")),
+        xLabel: attr(el, "xAxis", "ticks"),
+        yLabel: attr(el, "yAxis", ""),
+        window: attrNum(el, "window", 400),
+        autoY: el.getAttribute("autoPlotY") !== "false",
+        ymin: attrNum(el, "yMin", 0),
+        ymax: attrNum(el, "yMax", 0),
+        legend: el.getAttribute("legend") === "true",
+        series,
       };
     }
     case "note":

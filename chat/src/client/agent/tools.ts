@@ -185,7 +185,9 @@ export function createTools(bridge: ModelEngine, mc: ModelController, session: A
       name: "upsert_widgets",
       description:
         "Add or modify interface widgets. Include `id` (e.g. w2) to modify an existing widget; omit it to add a new one. " +
-        "Kinds: button, slider, switch, chooser, input, monitor, plot, note, output. Returns {ok, errors, ids}.",
+        "Kinds: button, slider, switch, chooser, input, monitor, plot, chart, note, output. Returns {ok, errors, ids}. " +
+        "Use kind \"chart\" (JFreeChart, desktop app) when the user wants a histogram, box plot, bar comparison or stacked area; " +
+        "each chart series is one numeric reporter sampled once per tick.",
       schema: z.object({ widgets: z.array(widgetSchema).min(1) }),
       run: async ({ widgets }: { widgets: z.output<typeof widgetSchema>[] }) => {
         const blocked = session.guardWrite(mc.spec);

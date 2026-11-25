@@ -86,6 +86,7 @@ CONVENTIONS
 - Variables defined by a slider, switch, chooser or input widget must NOT also be declared in globals [ ].
 - Use NetLogo 7 syntax. Breeds: breed [ plural singular ]. Use "ask turtles [ ... ]", "let", "set", "random-float", etc.
 - Widget ids (w1, w2, ...) are shown in the current model state; reuse an id in upsert_widgets to modify that widget.
+- CHART WIDGET (kind "chart"): use it only when the user wants to SEE something a plot cannot show, and say in the plan's outputs which chart you will add. chartType "histogram" or "box" shows how one series' value was distributed over the run; "bar"/"stacked-bar" shows the current value of each series side by side; "stacked-area" shows composition over time; "scatter" shows two quantities against ticks. Otherwise use a plot: it is the default for a plain time series and always available. Every series is ONE reporter that reports a NUMBER (no commands, no \`plot\` inside), evaluated once per tick — so write \`count turtles with [infected?]\`, never \`plot count turtles\`. A chart with several series costs nothing extra, so give each measured quantity its own series with a short label.
 - Breed names: plural and singular MUST differ, e.g. \`breed [ sheep a-sheep ]\`, \`breed [ wolves wolf ]\`. Never \`breed [ sheep sheep ]\`.
 - Breed-specific variables go in \`<breed>-own [ ... ]\`; shared ones in \`turtles-own [ ... ]\`. Patches use \`patches-own\`.
 - Colors are NetLogo color names or numbers (red, green, blue, 15, 55 ...). Use \`ifelse\` for if/else. Comments start with ;

@@ -80,6 +80,42 @@ export const widgetSchema = z.discriminatedUnion("kind", [
     ...pos,
   }),
   z.object({
+    kind: z.literal("chart"),
+    id: z.string().optional(),
+    title: z.string().default("").describe("chart title shown above the plot area"),
+    chartType: z
+      .enum(["line", "area", "stacked-area", "scatter", "bar", "stacked-bar", "histogram", "box"])
+      .default("line")
+      .describe(
+        "line/area/stacked-area/scatter for time series; bar or stacked-bar for the current value of each series; histogram and box show how the value of a series was distributed over the run (IQR, median, outliers)",
+      ),
+    xLabel: z.string().default("ticks").describe("x axis label (time series only)"),
+    yLabel: z.string().default("").describe("y axis label; for a histogram this labels the binned quantity"),
+    window: z.number().int().min(0).default(400).describe("how many of the most recent points are drawn; 0 keeps everything"),
+    autoY: z.boolean().default(true).describe("auto-scale the y axis (default) or use ymin/ymax"),
+    ymin: z.number().default(0).describe("y axis minimum, used only when autoY is false"),
+    ymax: z.number().default(0).describe("y axis maximum, used only when autoY is false"),
+    legend: z.boolean().default(true).describe("show the series legend"),
+    series: z
+      .array(
+        z.object({
+          reporter: z
+            .string()
+            .min(1)
+            .describe(
+              "ONE NetLogo reporter evaluated each tick in observer context and reporting a NUMBER, e.g. count turtles with [infected?]. Commands and `plot` are invalid here",
+            ),
+          label: z.string().default("").describe("legend label; defaults to the reporter text"),
+          color: z.string().default("black").describe("NetLogo color name for this series"),
+        }),
+      )
+      .min(1)
+      .describe(
+        "one entry per drawn series; each series is sampled once per tick, so histogram and box describe that series' own history",
+      ),
+    ...pos,
+  }),
+  z.object({
     kind: z.literal("note"),
     id: z.string().optional(),
     text: z.string(),
