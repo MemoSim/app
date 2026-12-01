@@ -20,7 +20,14 @@
 
   var pending = Object.create(null);
   var seq = 0;
-  var transportUp = !!(window.nlStory && window.nlStory.call);
+
+  /** The MemoSim side attaches `window.nlStory` after the page loads, so ask every time, never cache. */
+  function bridgeUp() {
+    // presence is enough: the Java side always exposes `call`, and `typeof` on an injected Java member is
+    // not a reliable test across JavaFX versions
+    return !!window.nlStory;
+  }
+  var transportUp = false; // kept only for the boot banner; refreshed by waitForBridge()
 
   window.__memosimDeliver = function (id, json) {
     var entry = pending[id];
@@ -32,7 +39,8 @@
   };
 
   function call(method, args) {
-    if (!transportUp) return Promise.resolve({ ok: false, error: "no-model", message: "No model connection." });
+    if (!bridgeUp())
+      return Promise.resolve({ ok: false, error: "no-model", message: "No model connection." });
     return new Promise(function (resolve) {
       var id = "s" + (++seq);
       pending[id] = { resolve: resolve };
@@ -793,27 +801,61 @@
 
   /* ------------------------------------------------------------------ boot */
 
-  function boot() {
-    injectTheme();
-    if (!transportUp && document.querySelector("[data-ms-chart],[data-ms-scenarios],[data-ms-monitor]")) {
-      var b = banner("These widgets need MemoSim: they run the model, so they stay empty in a plain browser. " +
-                     "Open this story in MemoSim's Story tab.");
-      var first = document.querySelector(".ms-story");
-      if (first) first.insertBefore(b, first.firstChild);
-    }
-    api.info().then(function (info) {
-      if (info && info.ok) applyTheme(info.theme);
-    });
+  var booted = false;
+  var builtWithBridge = false;
+
+  function buildWidgets() {
     var nodes = document.querySelectorAll("[data-ms-chart],[data-ms-scenarios],[data-ms-monitor]");
     for (var i = 0; i < nodes.length; i++) {
       var n = nodes[i];
+      if (n.getAttribute("data-ms-built")) continue;
+      n.setAttribute("data-ms-built", "1");
       if (n.hasAttribute("data-ms-chart")) buildChart(n);
       else if (n.hasAttribute("data-ms-scenarios")) buildScenarios(n);
       else if (n.hasAttribute("data-ms-monitor")) buildMonitor(n);
     }
+  }
+
+  /** Polls for the Java bridge, then builds (or rebuilds) the widgets. Idempotent. */
+  function boot(attempt) {
+    injectTheme();
+    // boot() is also wired as an event handler, so its first argument may be a DOM event: never treat that
+    // as the retry counter, or the widget build fires before the bridge exists.
+    var tries = typeof attempt === "number" ? attempt : 0;
+    var nodes = document.querySelectorAll("[data-ms-chart],[data-ms-scenarios],[data-ms-monitor]");
+    if (!nodes.length) { document.documentElement.setAttribute("data-ms-ready", "1"); return; }
+
+    if (!bridgeUp() && tries < 25) {
+      // the app attaches the bridge when the load finishes; do not cry "no model" in the first 3 s
+      setTimeout(function () { boot(tries + 1); }, 120);
+      return;
+    }
+    transportUp = bridgeUp();
+    var stale = document.querySelectorAll(".ms-banner");
+    for (var b = 0; b < stale.length; b++) stale[b].remove();
+    if (!transportUp) {
+      var message = banner("These widgets need MemoSim: they run the model, so they stay empty in a plain browser. " +
+                           "Open this story in MemoSim's Story tab.");
+      var first = document.querySelector(".ms-story");
+      if (first) first.insertBefore(message, first.firstChild);
+    }
+    api.info().then(function (info) { if (info && info.ok) applyTheme(info.theme); });
+    buildWidgets();
+    builtWithBridge = transportUp;
+    booted = true;
     document.documentElement.setAttribute("data-ms-ready", "1");
   }
 
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
-  else boot();
+  /** Called by MemoSim right after it attaches the bridge (Java -> JS). */
+  api.__bridgeReady = function () {
+    if (!bridgeUp()) return;
+    transportUp = true;
+    if (builtWithBridge) return;               // widgets already talk to the model, do not rebuild them
+    var built = document.querySelectorAll("[data-ms-built]");   // they were built "offline": rebuild them
+    for (var i = 0; i < built.length; i++) built[i].removeAttribute("data-ms-built");
+    boot(25);
+  };
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", function () { boot(0); });
+  else boot(0);
 })();

@@ -163,14 +163,7 @@ class StoryTab(getModelDir: () => String, app: App)
       en.getLoadWorker.stateProperty.addListener((_, _, state) => {
         state match {
           case Worker.State.SUCCEEDED =>
-            try {
-              en.executeScript("window") match {
-                case w: JSObject =>
-                  if (apiRef == null) apiRef = new JsApi
-                  w.setMember("nlStory", apiRef)
-                case _ =>
-              }
-            } catch { case _: Throwable => }
+            attachBridge(en)
             applyTheme()
           case _ =>
         }
@@ -189,6 +182,33 @@ class StoryTab(getModelDir: () => String, app: App)
       engine = Some(en)
       if (page.nonEmpty) en.loadContent(page, "text/html")
     })
+
+    /**
+     * Exposes the bridge to the page as `window.nlStory` and tells the runtime it may build its widgets.
+     *
+     * Java can only set the member once the document has loaded, which is *after* the runtime script has
+     * already executed — so the page must be re-triggered here, and the repeat attempts cover the case where
+     * JavaFX hands out a fresh `window` object after load.
+     */
+    private def attachBridge(en: WebEngine): Unit = {
+      def once(): Unit =
+        try {
+          en.executeScript("window") match {
+            case w: JSObject =>
+              if (apiRef == null) apiRef = new JsApi
+              w.setMember("nlStory", apiRef)
+            case _ =>
+          }
+          en.executeScript("window.MemoStory && window.MemoStory.__bridgeReady && window.MemoStory.__bridgeReady()")
+        } catch { case _: Throwable => () }
+
+      once()
+      Seq(120L, 400L, 1200L).foreach { delay =>
+        val t = new javafx.animation.PauseTransition(javafx.util.Duration.millis(delay.toDouble))
+        t.setOnFinished(_ => once())
+        t.play()
+      }
+    }
 
     private def deliver(id: String, json: String): Unit =
       Platform.runLater(() => engine.foreach(en => try
