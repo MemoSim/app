@@ -265,7 +265,9 @@ export function createTools(bridge: ModelEngine, mc: ModelController, session: A
         "(2) scenario comparison — `<div data-ms-scenarios='{\"title\":\"…\",\"ticks\":200,\"metric\":\"final\",\"series\":[{\"key\":\"Infected\",\"code\":\"…\"}],\"scenarios\":[{\"label\":\"No masks\",\"params\":{\"mask-use\":0}},{\"label\":\"Masks\",\"params\":{\"mask-use\":1}}]}'></div>` with metric final|peak|mean. " +
         "(3) headline number — `<div data-ms-monitor='{\"label\":\"Population\",\"code\":\"count turtles\",\"note\":\"live\"}'></div>` inside a `<div class=\"ms-kpis\">`. " +
         "Rules: use single quotes around the JSON and double quotes inside; every `code` must compile in this model (check with the report tool); every param must be a widget variable that exists; keep ticks at or below 300; " +
-        "write real prose around the widgets (why the model behaves this way, what to try, what to watch), 400-900 words total. Returns {ok, errors}.",
+        "write real prose around the widgets (why the model behaves this way, what to try, what to watch), 400-900 words total. " +
+        "LANGUAGE AND DIRECTION: write the story in the language the user is writing in. When that is Persian, Arabic, Hebrew or another right-to-left language, write the whole story in it — the tab detects the script and lays the page out right-to-left by itself. " +
+        "Never add dir/lang attributes, <style> blocks or direction-specific CSS; the presentation already handles colour, spacing, RTL and dark mode. Returns {ok, errors}.",
       schema: z.object({ html: z.string().min(1) }),
       run: async ({ html }: { html: string }) => {
         const blocked = session.guardWrite(mc.spec);

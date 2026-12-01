@@ -4,6 +4,9 @@
 package org.nlogo.app.storytab
 
 import java.awt.EventQueue
+import java.nio.charset.StandardCharsets
+import java.nio.file.{ Files, Paths, StandardOpenOption }
+import java.time.LocalTime
 import java.util.concurrent.Executors
 
 import java.util.{ LinkedHashMap => MLinkedHashMap }
@@ -30,7 +33,29 @@ import org.nlogo.nvm.EngineException
  */
 class StoryBridge(app: App, deliver: (String, String) => Unit) {
 
+
   private type Obj = MLinkedHashMap[String, AnyRef]
+
+  /**
+   * One line per request in `~/Library/Application Support/NetLogo Chat/story.log`.
+   * The WebView cannot be inspected from outside, so this file is the only evidence when a widget misbehaves.
+   */
+  private def log(line: String): Unit =
+    try {
+      if (StoryBridge.disableLog) return
+      val dir = Paths.get(System.getProperty("user.home"), "Library", "Application Support", "NetLogo Chat")
+      Files.createDirectories(dir)
+      val file = dir.resolve("story.log")
+      if (Files.exists(file) && Files.size(file) > 512 * 1024) Files.move(file, dir.resolve("story.log.1"),
+        java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+      Files.writeString(file, s"${LocalTime.now.withNano(0)}  $line\n", StandardCharsets.UTF_8,
+        StandardOpenOption.CREATE, StandardOpenOption.APPEND)
+    } catch { case _: Throwable => () }
+
+  private def clip(s: String, n: Int): String = {
+    val one = Option(s).getOrElse("").replace('\n', ' ').trim
+    if (one.length <= n) one else one.take(n) + "…"
+  }
 
   private val worker = Executors.newSingleThreadExecutor { r =>
     val t = new Thread(r, "memosim-story")
@@ -41,9 +66,16 @@ class StoryBridge(app: App, deliver: (String, String) => Unit) {
   /** Replies on the JavaFX thread via `deliver`; never throws. */
   def call(id: String, method: String, argsJson: String): Unit =
     worker.execute(() => {
+      val started = System.currentTimeMillis()
       val reply =
         try JSONValue.toJSONString(dispatch(method, parseArgs(argsJson)))
         catch { case t: Throwable => JSONValue.toJSONString(failure(message(t))) }
+      val outcome =
+        try {
+          val text = reply
+          if (text.contains("\"ok\":false")) "FAILED " + clip(text, 300) else "ok"
+        } catch { case _: Throwable => "?" }
+      log(f"$method%-8s ${System.currentTimeMillis() - started}%5dms  $outcome")
       deliver(id, reply)
     })
 
@@ -200,6 +232,33 @@ class StoryBridge(app: App, deliver: (String, String) => Unit) {
       if (c.getRed + c.getGreen + c.getBlue < 384) "dark" else "light"
     } catch { case _: Throwable => "light" }
 
+  /**
+   * Move the Interface tab's own widgets to the story's parameter values.
+   *
+   * Setting the global alone leaves the Interface tab showing a different number than the model holds, and a
+   * slider that is later touched jumps. Going through `InterfaceGlobalWidget.valueObject` sets the widget and
+   * raises `InterfaceGlobalEvent`, which is the same path as a user dragging the control — so the Interface tab,
+   * the view and the story all agree on one value.
+   */
+  private def pushToWidgets(params: Map[String, Any]): Unit =
+    try onEdt {
+      import org.nlogo.app.interfacetab.WidgetWrapper
+      import org.nlogo.window.InterfaceGlobalWidget
+      val widgets = app.tabManager.interfaceTab.iP.getComponents.toSeq.collect {
+        case w: WidgetWrapper => w.widget
+      }.collect { case g: InterfaceGlobalWidget => g }
+      widgets.foreach { g =>
+        params.get(g.name).foreach { raw =>
+          val boxed: AnyRef = raw match {
+            case b: java.lang.Boolean => b
+            case n: java.lang.Number  => Double.box(n.doubleValue)
+            case other                => other.asInstanceOf[AnyRef]
+          }
+          try g.valueObject(boxed) catch { case _: Throwable => () }
+        }
+      }
+    } catch { case _: Throwable => () }
+
   // ---- single commands / reporters ---------------------------------------------------------------------------
 
   private def runCommand(code: String): AnyRef = {
@@ -252,13 +311,24 @@ class StoryBridge(app: App, deliver: (String, String) => Unit) {
       val evaluator = app.workspace.evaluator
       val started = System.currentTimeMillis()
 
-      try {
-        params.foreach { case (k, v) =>
-          if (k.matches("[A-Za-z0-9_\\-?*!]+")) app.workspace.evaluateCommands(owner, s"set $k ${literal(v)}")
+      def applyParams(): Unit = params.foreach { case (k, v) =>
+        if (k.matches("[A-Za-z0-9_\\-?*!]+")) {
+          app.workspace.evaluateCommands(owner, s"set $k ${literal(v)}")
+          log(s"  set $k ${literal(v)}")
         }
+      }
+
+      try {
+        // before setup: many models read their parameters while creating the world
+        applyParams()
         if (setup.trim.nonEmpty) app.workspace.evaluateCommands(owner, setup)
+        // after setup: `clear-all` in a setup can restore the Interface tab's own values, so the story's
+        // parameters have to be applied once more or the controls would look inert
+        pushToWidgets(params)
+        applyParams()
         flushEdt()
         if (owner.errors.nonEmpty) return failList(owner.errors.toList.map(m => err(m, "runtime")))
+        log(s"  run ticks=$ticks setup=${clip(setup, 40)} go=${clip(go, 40)} params=${params.keys.mkString(",")}")
 
         val goProc   = evaluator.compileCommands(go, AgentKind.Observer)
         val tickProc = evaluator.compileReporter("ticks")
@@ -290,9 +360,16 @@ class StoryBridge(app: App, deliver: (String, String) => Unit) {
           buf.foreach(v => arr.add(v))
           seriesMap.put(key, arr)
         }
+        val values = new MLinkedHashMap[String, AnyRef]()
+        params.keys.foreach { k =>
+          try values.put(k, toJson(evaluator.runCompiledReporter(owner, evaluator.compileReporter(k))))
+          catch { case _: Throwable => }
+        }
+
         val o = ok()
         o.put("ticks", ticksArr)
         o.put("series", seriesMap)
+        o.put("values", values)
         o.put("elapsedMs", Long.box(System.currentTimeMillis() - started))
         if (timedOut && i < ticks)
           o.put("warning", s"stopped at tick $i of $ticks (time limit ${budgetMs / 1000}s)")
@@ -438,4 +515,10 @@ class StoryBridge(app: App, deliver: (String, String) => Unit) {
     case c: CompilerException => String.valueOf(c.getMessage)
     case other => Option(other.getMessage).getOrElse(other.toString)
   }
+}
+
+object StoryBridge {
+  /** `-Dmemosim.story.log=false` silences the per-request log in story.log. */
+  def disableLog: Boolean =
+    Option(System.getProperty("memosim.story.log")).exists(v => v == "false" || v == "off")
 }

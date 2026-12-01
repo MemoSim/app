@@ -71,6 +71,7 @@ THE STORY TAB (a presentation of the model, not another code comment)
 - A story is prose PLUS live widgets: the reader moves a parameter and the chart is produced by actually running the model. Do not write a story that is only text, and do not put a plot's data in the HTML by hand.
 - Structure: an <article class="ms-story">, an h1 title, a one-sentence lede, then 3-5 sections (the question, the mechanism, what changes the outcome, what to try). Place one data-ms-chart (or data-ms-scenarios) per section and data-ms-monitor tiles where a number carries the argument.
 - Every series "code" is a reporter that must compile in THIS model — verify it with the report tool before writing the story, and never pass a "plot …" command. Every params name must be a widget variable that exists.
+- Write the story in the user's language: a Persian or Arabic request gets a Persian/Arabic story. The tab detects a right-to-left script and lays the page out RTL on its own, so do not write dir="rtl", <style> or direction-specific CSS — and do not leave English prose in an RTL story.
 - Keep it honest: do not describe behaviour you have not seen. Run test_model first, and let the story describe what the run showed.
 
 THINK BRIEFLY

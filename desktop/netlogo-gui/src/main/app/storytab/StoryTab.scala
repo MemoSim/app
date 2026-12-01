@@ -220,15 +220,52 @@ class StoryTab(getModelDir: () => String, app: App)
   }
 }
 
-/** The HTML document wrapper: base reset + the story runtime, then the story body. */
+/** The HTML document wrapper: direction/language detection, the story runtime, then the story body. */
 object StoryPage {
   lazy val runtime: String =
     try FileIO.getResourceAsString("/story/story-runtime.js")
     catch { case _: Throwable => "" }
 
-  def document(body: String): String =
+  private def isRtlChar(c: Char): Boolean =
+    (c >= 0x0590 && c <= 0x08FF) || (c >= 0xFB1D && c <= 0xFDFF) || (c >= 0xFE70 && c <= 0xFEFF)
+
+  private def isLatinLetter(c: Char): Boolean =
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+
+  /** Letters that only Persian uses; their presence picks `fa` over `ar`. */
+  private val PersianOnly = Set('\u067E', '\u0686', '\u0698', '\u06AF', '\u06CC', '\u06A9', '\u06C0')
+
+  /** Plain text of the fragment, so tags and attribute JSON do not vote on the language. */
+  private def plainText(html: String): String =
+    html.replaceAll("(?s)<script.*?</script>", " ")
+        .replaceAll("(?is)data-ms-[a-z]+='[^']*'", " ")
+        .replaceAll("<[^>]+>", " ")
+
+  /**
+   * "rtl" when the document is actually written in a right-to-left script.
+   * A story that merely mentions a Persian model name stays LTR — the ratio does the deciding.
+   */
+  def direction(html: String): String = {
+    val text = plainText(html)
+    var rtl = 0
+    var latin = 0
+    text.foreach { c =>
+      if (isRtlChar(c)) rtl += 1 else if (isLatinLetter(c)) latin += 1
+    }
+    if (rtl >= 12 && rtl.toDouble / math.max(1, rtl + latin) >= 0.30) "rtl" else "ltr"
+  }
+
+  /** "fa" for Persian, "ar" for other Arabic-script text, "en" otherwise. */
+  def language(html: String, dir: String): String =
+    if (dir != "rtl") "en"
+    else if (plainText(html).exists(PersianOnly.contains)) "fa"
+    else "ar"
+
+  def document(body: String): String = {
+    val dir = direction(body)
+    val lang = language(body, dir)
     s"""<!DOCTYPE html>
-       |<html lang="en">
+       |<html lang="$lang" dir="$dir">
        |<head>
        |<meta charset="utf-8">
        |<meta name="viewport" content="width=device-width, initial-scale=1">
@@ -240,4 +277,5 @@ object StoryPage {
        |$body
        |</body>
        |</html>""".stripMargin
+  }
 }
