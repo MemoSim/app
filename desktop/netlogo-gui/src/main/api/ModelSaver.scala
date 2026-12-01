@@ -16,6 +16,7 @@ class ModelSaver(model: ModelSections, loader: AbstractModelLoader) {
       code          = model.procedureSource,
       widgets       = model.widgets,
       info          = model.info,
+      story         = model.story,
       turtleShapes  = model.turtleShapes,
       linkShapes    = model.linkShapes,
       resources     = model.resources)

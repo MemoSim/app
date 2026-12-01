@@ -189,6 +189,7 @@ export function parseNlogox(xml: string): ModelSpec {
 
   const code = doc.getElementsByTagName("code")[0]?.textContent || "";
   const info = doc.getElementsByTagName("info")[0]?.textContent || "";
+  const story = doc.getElementsByTagName("story")[0]?.textContent || "";
   const view = doc.getElementsByTagName("view")[0];
   const world = view ? parseView(view) : emptySpec().world;
 
@@ -251,5 +252,5 @@ export function parseNlogox(xml: string): ModelSpec {
     sdm = { dt, stocks, flows, converters, layout: positions, bindings };
   }
 
-  return { code, info, world, widgets, experiments, sdm };
+  return { code, info, story, world, widgets, experiments, sdm };
 }

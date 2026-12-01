@@ -18,7 +18,7 @@ if [ -z "${NETLOGO_SRC:-}" ]; then
 else
   SRC="$NETLOGO_SRC"
 fi
-APP_NAME="MemoSim"
+APP_NAME="${APP_NAME:-MemoSim}"
 # Retain the shipped bundle identity and legacy data folder for existing users.
 BUNDLE_ID="org.netlogochat.desktop"
 VERSION="${APP_VERSION:-1.1.4}"

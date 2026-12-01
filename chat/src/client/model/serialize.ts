@@ -229,7 +229,7 @@ export function serialize(spec: ModelSpec): string {
 ${widgets}
   </widgets>
   <info>${cdata(spec.info)}</info>
-${withExtras(DEFAULT_TAIL, spec)}</model>
+${spec.story && spec.story.trim() ? `  <story>${cdata(spec.story)}</story>\n` : ""}${withExtras(DEFAULT_TAIL, spec)}</model>
 `;
 }
 

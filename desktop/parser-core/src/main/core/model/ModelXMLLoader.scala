@@ -66,6 +66,15 @@ object ModelXMLLoader {
               (model.map(_.copy(code = text)), sections)
             }
 
+          // MemoSim fork addition: the Story tab document. Written back by `writeBasics`, so it is a
+          // first-class section rather than an unknown one (unknown sections are dropped on save).
+          case ((model, sections), XMLElement("story", _, text, _, _)) =>
+            if (stripNewlines) {
+              (model.map(_.copy(story = text.stripPrefix("\n").stripSuffix("\n"))), sections)
+            } else {
+              (model.map(_.copy(story = text)), sections)
+            }
+
           case ((model, sections), el @ XMLElement("turtleShapes", _, _, _, _)) =>
             (model.map(_.copy(turtleShapes = el.getChildren("shape").map(ShapeXMLLoader.readShape))), sections)
 
@@ -117,6 +126,14 @@ object ModelXMLLoader {
     writer.startElement("info")
     writer.escapedText(s"\n${model.info}\n", true)
     writer.endElement("info")
+
+    // MemoSim fork addition: the Story tab HTML. Only written when present, so ordinary models keep
+    // their exact previous files and older NetLogo readers see nothing new.
+    if (model.story.nonEmpty) {
+      writer.startElement("story")
+      writer.escapedText(s"\n${model.story}\n", true)
+      writer.endElement("story")
+    }
 
     writer.element(XMLElement("turtleShapes", Map(), "", model.turtleShapes.map(ShapeXMLLoader.writeShape).toList))
     writer.element(XMLElement("linkShapes", Map(), "", model.linkShapes.map(ShapeXMLLoader.writeLinkShape).toList))

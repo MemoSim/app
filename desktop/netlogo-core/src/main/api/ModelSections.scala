@@ -14,6 +14,8 @@ private[nlogo] trait ModelSections {
   def procedureSource:    String
   def widgets:            Seq[Widget]
   def info:               String
+  // MemoSim fork addition: the Story tab HTML document, saved as the model's <story> section.
+  def story:              String
   def turtleShapes:       Seq[VectorShape]
   def linkShapes:         Seq[LinkShape]
   def additionalSections: Seq[ModelSaveable]

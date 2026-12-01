@@ -180,6 +180,8 @@ export type ExperimentSpec = z.output<typeof experimentSchema>;
 export type ModelSpec = {
   code: string;
   info: string;
+  /** MemoSim Story tab: an HTML document rendered in the app's Story tab (desktop). */
+  story: string;
   world: World;
   widgets: Widget[];
   /** BehaviorSpace experiments saved in the model (desktop). */
@@ -189,11 +191,11 @@ export type ModelSpec = {
 };
 
 export function emptySpec(): ModelSpec {
-  return { code: "", info: "", world: worldSchema.parse({}), widgets: [], experiments: [], sdm: null };
+  return { code: "", info: "", story: "", world: worldSchema.parse({}), widgets: [], experiments: [], sdm: null };
 }
 
 /** Fill fields that older saved projects do not have. */
 export function normalizeSpec(s: Partial<ModelSpec> | undefined): ModelSpec {
   const e = emptySpec();
-  return { ...e, ...(s ?? {}), world: { ...e.world, ...(s?.world ?? {}) }, widgets: s?.widgets ?? [], experiments: s?.experiments ?? [], sdm: s?.sdm ?? null };
+  return { ...e, ...(s ?? {}), story: s?.story ?? "", world: { ...e.world, ...(s?.world ?? {}) }, widgets: s?.widgets ?? [], experiments: s?.experiments ?? [], sdm: s?.sdm ?? null };
 }

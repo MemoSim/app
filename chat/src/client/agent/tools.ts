@@ -248,6 +248,54 @@ export function createTools(bridge: ModelEngine, mc: ModelController, session: A
       },
     },
     {
+      name: "get_story",
+      description: "Return the model's Story tab document (HTML). Empty string when the model has no story yet.",
+      schema: z.object({}),
+      run: async () => ({ ok: true, html: mc.spec.story ?? "" }),
+    },
+    {
+      name: "set_story",
+      description:
+        "Write the model's Story tab: a self-contained HTML fragment (a presentation of the model, NOT markdown) shown in a browser-like Story tab " +
+        "next to the Info tab. It must be laid out as an `article` with class `ms-story` (headings h1/h2/h3, paragraphs, lists, tables are styled for you). " +
+        "No <html>, <head>, <style> or <script> tags — the tab injects its own runtime and CSS. " +
+        "Add LIVE widgets by placing empty divs with a JSON spec in a single-quoted data attribute; the tab fills them by RUNNING the model: " +
+        "(1) chart — `<div data-ms-chart='{\"title\":\"Infection over time\",\"setup\":\"setup\",\"go\":\"go\",\"ticks\":200,\"params\":[\"transmission-rate\"],\"series\":[{\"key\":\"Infected\",\"code\":\"count turtles with [infected?]\"}]}'></div>`; " +
+        "`series[].code` is a REPORTER (never `plot …`) evaluated once per tick, `params` are slider/switch/chooser variable names the reader can move before each run, optional `height`, `runLabel`, `runAtLoad`, `type`. " +
+        "(2) scenario comparison — `<div data-ms-scenarios='{\"title\":\"…\",\"ticks\":200,\"metric\":\"final\",\"series\":[{\"key\":\"Infected\",\"code\":\"…\"}],\"scenarios\":[{\"label\":\"No masks\",\"params\":{\"mask-use\":0}},{\"label\":\"Masks\",\"params\":{\"mask-use\":1}}]}'></div>` with metric final|peak|mean. " +
+        "(3) headline number — `<div data-ms-monitor='{\"label\":\"Population\",\"code\":\"count turtles\",\"note\":\"live\"}'></div>` inside a `<div class=\"ms-kpis\">`. " +
+        "Rules: use single quotes around the JSON and double quotes inside; every `code` must compile in this model (check with the report tool); every param must be a widget variable that exists; keep ticks at or below 300; " +
+        "write real prose around the widgets (why the model behaves this way, what to try, what to watch), 400-900 words total. Returns {ok, errors}.",
+      schema: z.object({ html: z.string().min(1) }),
+      run: async ({ html }: { html: string }) => {
+        const blocked = session.guardWrite(mc.spec);
+        if (blocked) return blocked;
+        const problems: string[] = [];
+        const lower = html.toLowerCase();
+        if (lower.includes("<html") || lower.includes("<head") || lower.includes("<script")) problems.push(
+          "Do not send a whole HTML document. Send a fragment: an <article class=\"ms-story\"> … </article>. The tab supplies <html>, CSS and the widget runtime.");
+        const specs = [...html.matchAll(/data-ms-(chart|scenarios|monitor)=('([\s\S]*?)'|"([\s\S]*?)")/g)];
+        for (const m of specs) {
+          const raw = (m[3] ?? m[4] ?? "").replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+          try {
+            const parsed = JSON.parse(raw);
+            const codes: string[] = [];
+            if (Array.isArray(parsed.series)) for (const s of parsed.series) if (s?.code) codes.push(String(s.code));
+            if (parsed.code) codes.push(String(parsed.code));
+            for (const c of codes) {
+              const errs = await bridge.checkCompiles("reporter", c);
+              if (errs.length) problems.push(`data-ms-${m[1]} series code does not compile: ${c} — ${errs[0]}`);
+              if (/^\s*plot\b/.test(c)) problems.push(`"${c}" is a command (plot …). A series code must be a reporter, e.g. "count turtles".`);
+            }
+          } catch (e) {
+            problems.push(`data-ms-${m[1]} does not contain valid JSON (${String((e as Error).message)}). Use single quotes around the attribute and double quotes inside.`);
+          }
+        }
+        if (problems.length) return { ok: false, errors: problems, next: "Fix these and call set_story again with the corrected HTML." };
+        return mc.apply((s) => ({ ...s, story: html }));
+      },
+    },
+    {
       name: "export_model",
       description: "Export the current model as `.nlogox` XML (same format as the .nlogox files in the NetLogo Models Library). Returns {ok, nlogox}",
       schema: z.object({}),

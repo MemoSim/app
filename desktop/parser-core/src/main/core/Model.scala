@@ -19,7 +19,10 @@ case class Model(title: Option[String] = None,
   resources: Seq[ExternalResource] = Seq(),
   // these are sections in the XML format that were not recognized by the current version but should
   // remain in the model file just in case for the user's benefit (Isaac B 7/6/25)
-  unknownSections: Seq[XMLElement] = Seq()) {
+  unknownSections: Seq[XMLElement] = Seq(),
+  // MemoSim fork addition: the Story tab's HTML narrative document (see org.nlogo.app.storytab.StoryTab).
+  // Kept last with a default so existing positional constructions keep compiling.
+  story: String = "") {
 
   def interfaceGlobals: Seq[String] = widgets.collect{case x:DeclaresGlobal => x}.map(_.varName)
   def constraints: Map[String, ConstraintSpecification] = widgets.collect{case x:DeclaresConstraint => (x.varName, x.constraint)}.toMap

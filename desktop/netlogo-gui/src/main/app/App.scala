@@ -1381,6 +1381,9 @@ class App(args: App.CommandLineArgs) extends AppInterface with LinkChild with Ex
   }
   def info:             String =
     tabManager.infoTab.info
+  // MemoSim fork addition: the Story tab's HTML document, saved as the model's <story> section.
+  def story:            String =
+    tabManager.storyTab.story
   def turtleShapes:     Seq[VectorShape] =
     workspace.world.turtleShapeList.shapes.collect { case s: VectorShape => s }
   def linkShapes:       Seq[LinkShape] =

@@ -16,6 +16,7 @@ import org.nlogo.app.common.{ AppTabsInterface, CommandLine, ExceptionCatchingAc
 import org.nlogo.app.common.Events.SwitchedTabsEvent
 import org.nlogo.app.infotab.InfoTab
 import org.nlogo.app.interfacetab.InterfaceTab
+import org.nlogo.app.storytab.StoryTab
 import org.nlogo.app.tools.AgentMonitorManager
 import org.nlogo.awt.UserCancelException
 import org.nlogo.core.{ I18N, NetLogoPreferences }
@@ -47,6 +48,8 @@ class TabManager(app: App, val workspace: GUIWorkspace, val interfaceTab: Interf
   private var printing = false
 
   val infoTab: InfoTab = new InfoTab(() => workspace.getModelDir, workspace.getResourceManager)
+  // MemoSim fork addition: the Story tab (HTML narrative with live widgets) sits next to Info.
+  val storyTab: StoryTab = new StoryTab(() => workspace.getModelDir, app)
   val mainCodeTab: MainCodeTab = new MainCodeTab(workspace, this, null)
 
   val mainTabs = new TabsPanel(this)
@@ -80,6 +83,7 @@ class TabManager(app: App, val workspace: GUIWorkspace, val interfaceTab: Interf
 
   addTabWithLabel(mainTabs, I18N.gui.get("tabs.run"), interfaceTab)
   addTabWithLabel(mainTabs, I18N.gui.get("tabs.info"), infoTab)
+  addTabWithLabel(mainTabs, I18N.gui.get("tabs.story"), storyTab)
   addTabWithLabel(mainTabs, I18N.gui.get("tabs.code"), mainCodeTab)
 
   movingTabs = false
