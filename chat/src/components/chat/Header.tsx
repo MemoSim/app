@@ -54,6 +54,7 @@ export default function Header({
   onOpenHistory,
   onOpenDiagnostics,
   onReview,
+  onRename,
   llmLastError,
 }: {
   mode: "web" | "desktop";
@@ -80,10 +81,13 @@ export default function Header({
   onOpenDiagnostics?: () => void;
   /** Ask the assistant for a critical review (omissions, simplification, validation gaps, sensitivity). */
   onReview?: () => void;
+  /** Rename the current model (window title, saved file and the project list). */
+  onRename?: (title: string) => void;
   llmLastError?: string;
 }) {
   const [menu, setMenu] = useState(false);
   const [list, setList] = useState(false);
+  const [renaming, setRenaming] = useState<string | null>(null);
   const menuRef = useDismiss(() => setMenu(false));
   const listRef = useDismiss(() => setList(false));
 
@@ -95,6 +99,31 @@ export default function Header({
 
   return (
     <header className="shrink-0" style={{ borderBottom: "1px solid var(--border)", background: "var(--surface)" }}>
+      {renaming !== null && (
+        <form
+          className="flex items-center gap-1.5 px-2.5 pt-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const clean = renaming.replace(/\s+/g, " ").trim();
+            setRenaming(null);
+            if (clean && clean !== title) onRename?.(clean);
+          }}
+        >
+          <input
+            autoFocus
+            value={renaming}
+            onChange={(e) => setRenaming(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Escape") setRenaming(null); }}
+            maxLength={80}
+            aria-label="Model name"
+            dir={dirOf(renaming)}
+            className="min-w-0 flex-1 rounded-lg px-2 py-1 text-[12.5px]"
+            style={{ border: "1px solid var(--accent)", background: "var(--surface-2)" }}
+          />
+          <button type="submit" className="btn btn-primary text-[11.5px]">Rename</button>
+          <button type="button" className="btn btn-outline text-[11.5px]" onClick={() => setRenaming(null)}>Cancel</button>
+        </form>
+      )}
       <div className="flex items-center gap-2 px-2.5 pb-1.5 pt-2">
         <Logo size={22} />
         <div className="min-w-0 flex-1">
@@ -170,6 +199,9 @@ export default function Header({
                 </button>
               ))}
               <div className="my-1" style={{ borderTop: "1px solid var(--border)" }} />
+              <button className="menu-item" onClick={() => { setMenu(false); setRenaming(title); }} role="menuitem">
+                <Icon name="edit" size={14} /> Rename this model…
+              </button>
               <button className="menu-item" onClick={() => { setMenu(false); onReview?.(); }} role="menuitem">
                 <Icon name="search" size={14} /> Review this model
               </button>

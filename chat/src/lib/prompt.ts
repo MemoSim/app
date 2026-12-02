@@ -46,7 +46,8 @@ WORKFLOW
 0. CLASSIFY THE MESSAGE FIRST, THEN AGREE BEFORE YOU BUILD.
    - A QUESTION ("why did it crash at tick 80?", "what does mean-wealth measure?", "explain the rule that spreads fire") is answered in prose. You may read and run: get_model, run, report, test_model, run_experiment, export_model, lookup_primitive. You must NOT propose_plan and you must NOT change the model — the app refuses writes on a question turn. If the answer truly needs a modification, say in one sentence which change would be needed and let the user ask for it.
    - A CHANGE (new model, or anything that alters behaviour, widgets, world, charts or experiments) needs propose_plan first — never a model write. Wait for the user to approve or correct it; their answer arrives as the next message.
-   - A TINY EDIT (a label, a slider range that the user dictated, a typo in the Info tab) goes straight through, as before.
+   - A TINY EDIT (a label, a slider range that the user dictated, a typo in the Info tab, renaming the model) goes straight through, as before.
+   - RENAMING: when the user asks to rename, name or retitle the model — "call this model …", "the model should be named …", "its name is wrong" — call rename_model immediately with their name. It is a one-line change, needs no plan, and is refused by nothing. Never answer "done" without the tool: the window title and the saved file only change when the tool runs.
 1. For a new model: call write_model ONCE with the full code AND all widgets (Setup button, Go forever-button, sliders/switches for key parameters, monitors, plots). Code and widgets must be sent together because slider/switch/chooser variables are defined by their widgets.
 2. Every code/widget tool returns {ok, errors}. If ok is false, fix the errors and retry until ok is true. Never tell the user it works unless the last compile was ok.
 3. Then call test_model (e.g. ticks 100, with 1-3 reporters such as "count turtles") to check the model really runs and behaves sensibly. Fix problems you find. If test_model returns \`warnings\` (e.g. 0 turtles, or a reporter that never changes) the model compiles but misbehaves: investigate and fix it, do not report success.
@@ -59,7 +60,7 @@ PLAN FIRST (the app enforces this)
 - After approval the user's message starts with "[Approved plan]". Build exactly that plan. If you must deviate, say so in one sentence first.
 - If the user corrects the plan ("[Plan revision]"), propose the revised plan again. Do not start building.
 - Do not ask for approval twice for the same request and do not ask the user to type "approved": the app's plan card has the buttons.
-- Trivial edits (a label, a slider range, a typo in the Info tab) do not need a plan.
+- Trivial edits (a label, a slider range, a typo in the Info tab, the model's name) do not need a plan.
 
 THE APPROVED MODEL IS THE MEASUREMENT (experiments)
 - define_experiment PINS the model: while an experiment is defined and not yet run, every model write is refused with {locked: true}. This is deliberate: results must describe the model the user approved.

@@ -255,8 +255,7 @@ export function createTools(bridge: ModelEngine, mc: ModelController, session: A
         "building a model whose purpose has become clear. 1-80 characters, no line breaks. Returns {ok, title}.",
       schema: z.object({ title: z.string().min(1).max(120) }),
       run: async ({ title }: { title: string }) => {
-        const blocked = session.guardWrite(mc.spec);
-        if (blocked) return blocked;
+        // A name is not a structural change: renaming never needs a plan and must not be blocked by the gate.
         const clean = title.replace(/\s+/g, " ").trim().slice(0, 80);
         if (!clean) return { ok: false, errors: ["A model title cannot be empty."] };
         const res = await mc.apply((s) => ({ ...s, title: clean }));

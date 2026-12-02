@@ -617,6 +617,32 @@ export default function Workspace({ mode }: { mode: "web" | "desktop" }) {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
   }, [items, busy]);
 
+  /**
+   * Rename the model everywhere it exists: the NetLogo window title (through the desktop bridge), the model's
+   * own title in the spec, and the project row that the header lists.
+   */
+  async function renameModel(name: string) {
+    const clean = name.replace(/\s+/g, " ").trim().slice(0, 80);
+    if (!clean) return;
+    const mc = mcRef.current;
+    const id = storeRef.current.id;
+    try {
+      await bridgeRef.current?.setModelTitle?.(clean);
+    } catch { /* older desktop build: the spec below still carries it */ }
+    if (mc) {
+      try { await mc.apply((s) => ({ ...s, title: clean })); } catch { /* keep the project rename */ }
+    }
+    if (!id || !mc) return;
+    try {
+      const r = await api.save(id, storeRef.current.rev, JSON.parse(JSON.stringify({
+        history: historyRef.current, items: itemsRef.current, spec: mc.spec,
+      })), clean);
+      storeRef.current.rev = r.rev;
+      storeRef.current.title = clean;
+      refreshProjects();
+    } catch { /* the next automatic save retries */ }
+  }
+
   function send() {
     const text = input.trim();
     if (!text || busy || switching || storeRef.current.blocked) return;
@@ -902,6 +928,7 @@ export default function Workspace({ mode }: { mode: "web" | "desktop" }) {
           onUnlock={unlockModel}
           onOpenHistory={() => setHistoryOpen(true)}
           onOpenDiagnostics={() => setDiagOpen(true)}
+          onRename={(name) => { void renameModel(name); }}
           onReview={() => {
             if (busyRef.current) return;
             void startTurn(

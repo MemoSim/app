@@ -130,6 +130,70 @@ extends JFXPanel with WindowEvents.CompiledEvent.Handler {
     })
   }
 
+  /**
+   * ⌘C/⌘X/⌘V/⌘A while the chat has focus.
+   *
+   * NetLogo's Edit menu owns these keystrokes as menu accelerators, and a menu accelerator is handled during
+   * AWT dispatch — before JavaFX ever sees the key — so a Scene filter alone never fires and the WebView gets
+   * nothing. Intercepting in a `KeyEventDispatcher` runs *before* normal dispatch, which is why this works.
+   */
+  private val clipboardDispatcher = new java.awt.KeyEventDispatcher {
+    override def dispatchKeyEvent(e: java.awt.event.KeyEvent): Boolean = {
+      if (e.getID != java.awt.event.KeyEvent.KEY_PRESSED) return false
+      val menuMask = java.awt.Toolkit.getDefaultToolkit.getMenuShortcutKeyMaskEx
+      if ((e.getModifiersEx & menuMask) == 0) return false
+      val focusOwner = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager.getFocusOwner
+      val inChat =
+        focusOwner != null && ((focusOwner eq ChatPanel.this) ||
+          javax.swing.SwingUtilities.isDescendingFrom(focusOwner, ChatPanel.this))
+      if (!inChat) return false
+      val consumed = e.getKeyCode match {
+        case java.awt.event.KeyEvent.VK_C => chatClipboard("copy")
+        case java.awt.event.KeyEvent.VK_X => chatClipboard("cut")
+        case java.awt.event.KeyEvent.VK_V => chatClipboard("paste")
+        case java.awt.event.KeyEvent.VK_A => chatClipboard("selectAll")
+        case _                            => false
+      }
+      if (consumed) e.consume()
+      consumed
+    }
+  }
+
+  java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager.addKeyEventDispatcher(clipboardDispatcher)
+
+  /** Runs one clipboard command in the page. `true` means the keystroke was handled and must not bubble on. */
+  private def chatClipboard(what: String): Boolean = {
+    val engineOpt = engine
+    if (engineOpt.isEmpty || !pageReady) return false
+    val en = engineOpt.get
+    try {
+      what match {
+        case "copy"      => Platform.runLater(() => runQuietly(en, "document.execCommand('copy')")); true
+        case "cut"       => Platform.runLater(() => runQuietly(en, "document.execCommand('cut')")); true
+        case "selectAll" => Platform.runLater(() => runQuietly(en, ChatPanel.selectAllJs)); true
+        case "paste" =>
+          val text = apiRef.clipboardText()
+          if (text.isEmpty) {
+            SilencedDialogs.log("clipboard", "paste: the clipboard holds no text")
+            false
+          } else {
+            Platform.runLater(() => runQuietly(en, ChatPanel.pasteJs(text)))
+            SilencedDialogs.log("clipboard", s"paste: ${text.length} chars")
+            true
+          }
+        case _ => false
+      }
+    } catch {
+      case t: Throwable =>
+        SilencedDialogs.log("clipboard", s"$what failed: ${t.getClass.getSimpleName}: ${t.getMessage}")
+        false
+    }
+  }
+
+  private def runQuietly(en: WebEngine, script: String): Unit =
+    try en.executeScript(script)
+    catch { case t: Throwable => SilencedDialogs.log("clipboard", s"script failed: ${t.getMessage}") }
+
   private def runJs(script: String): Unit =
     Platform.runLater(() => engine.filter(en => ChatPanel.origin(en.getLocation) == allowedOrigin)
       .foreach(en => try en.executeScript(script) catch { case _: Exception => () }))
@@ -295,7 +359,10 @@ extends JFXPanel with WindowEvents.CompiledEvent.Handler {
 
   private[chat] def modelerEngine: Option[WebEngine] = modelerWindow.flatMap(_._2.engine)
 
-  def dispose(): Unit = if (primary) bridge.dispose()
+  def dispose(): Unit = {
+    java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager.removeKeyEventDispatcher(clipboardDispatcher)
+    if (primary) bridge.dispose()
+  }
 }
 
 object ChatPanel {
