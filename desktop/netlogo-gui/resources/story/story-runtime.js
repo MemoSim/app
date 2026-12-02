@@ -311,11 +311,13 @@
     this.hover = null;
     var self = this;
     canvas.addEventListener("mousemove", function (e) { self.hover = e; self.draw(); });
-    canvas.addEventListener("mouseleave", function () { self.hover = null; self.draw(); });
+    canvas.addEventListener("mouseleave", function () { self.hover = null; hideTip(); self.draw(); });
     window.addEventListener("resize", function () { self.draw(); });
   }
 
   Chart.prototype.setData = function (x, series) {
+    this.hover = null;
+    hideTip();
     this.x = x;
     this.series = series;
     this.draw();
@@ -396,6 +398,7 @@
       }
     }, this);
 
+    if (!this.hover) hideTip();
     if (this.hover) {
       var rect = canvas.getBoundingClientRect();
       var hx = this.hover.clientX - rect.left;
@@ -432,7 +435,19 @@
     tipEl.style.left = Math.min(window.innerWidth - tipEl.offsetWidth - 8, evt.clientX + 14) + "px";
     tipEl.style.top = Math.max(8, evt.clientY - tipEl.offsetHeight - 12) + "px";
   }
-  function hideTip() { if (tipEl) tipEl.style.opacity = "0"; }
+  function hideTip() {
+    if (!tipEl) return;
+    tipEl.style.opacity = "0";
+    tipEl.innerHTML = "";
+  }
+
+  // A tooltip is positioned in viewport coordinates: scrolling, resizing or leaving the window must dismiss it,
+  // otherwise it stays pinned over the page (it is pointer-events:none, so it cannot be clicked away).
+  document.addEventListener("scroll", hideTip, true);
+  window.addEventListener("wheel", hideTip, { passive: true });
+  window.addEventListener("resize", hideTip);
+  document.addEventListener("mouseleave", hideTip);
+  document.addEventListener("visibilitychange", hideTip);
 
   function BarChart(canvas) {
     this.canvas = canvas;
