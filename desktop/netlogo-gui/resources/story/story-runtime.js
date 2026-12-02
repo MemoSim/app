@@ -161,7 +161,10 @@
     "background:var(--ms-card);border:1px solid var(--ms-border);border-radius:12px;padding:10px 12px;}",
     ".ms-control-row{display:flex;align-items:center;justify-content:space-between;gap:8px;}",
     ".ms-control strong{color:var(--ms-fg);font-weight:660;font-variant-numeric:tabular-nums;font-size:14px;}",
-    ".ms-control input[type=range]{width:100%;accent-color:var(--ms-accent);}",
+    /* a range input inherits direction: in an RTL page the browser mirrors it, so dragging right
+       would DECREASE the value. Sliders stay LTR: left = min, right = max, in every language. */
+    ".ms-control input[type=range]{width:100%;accent-color:var(--ms-accent);direction:ltr;}",
+    'html[dir="rtl"] .ms-control input[type=range]{direction:ltr;unicode-bidi:isolate;}',
     ".ms-control select{background:var(--ms-panel);color:var(--ms-fg);border:1px solid var(--ms-border);",
     "border-radius:8px;padding:5px 7px;font:inherit;font-size:13px;}",
     ".ms-control input[type=checkbox]{accent-color:var(--ms-accent);width:16px;height:16px;}",
