@@ -248,6 +248,29 @@ export function createTools(bridge: ModelEngine, mc: ModelController, session: A
       },
     },
     {
+      name: "rename_model",
+      description:
+        "Rename the current model (its title): what the window title shows, what Save writes into the model's " +
+        "title attribute, and what the app lists it as. Use it when the user says the model's name is wrong, or after " +
+        "building a model whose purpose has become clear. 1-80 characters, no line breaks. Returns {ok, title}.",
+      schema: z.object({ title: z.string().min(1).max(120) }),
+      run: async ({ title }: { title: string }) => {
+        const blocked = session.guardWrite(mc.spec);
+        if (blocked) return blocked;
+        const clean = title.replace(/\s+/g, " ").trim().slice(0, 80);
+        if (!clean) return { ok: false, errors: ["A model title cannot be empty."] };
+        const res = await mc.apply((s) => ({ ...s, title: clean }));
+        if (!res.ok) return res;
+        // the desktop keeps the title in the workspace, so tell it as well
+        if (bridge.setModelTitle) {
+          const renamed = await bridge.setModelTitle(clean);
+          if (!renamed.ok)
+            return { ...res, ok: false, errors: [...(res.errors ?? []), ...(renamed.errors?.map((e) => e.message) ?? ["the app did not accept the title"])] };
+        }
+        return { ...res, title: clean };
+      },
+    },
+    {
       name: "get_story",
       description: "Return the model's Story tab document (HTML). Empty string when the model has no story yet.",
       schema: z.object({}),
@@ -501,6 +524,114 @@ export function createTools(bridge: ModelEngine, mc: ModelController, session: A
       run: async ({ path }: { path: string }) => {
         if (!bridge.listFiles) return { ok: false, error: "listing folders is only available in the desktop edition" };
         return bridge.listFiles(path);
+      },
+    },
+    {
+      name: "model_review",
+      description:
+        "Evidence for a critical review of the current model: an inventory (agents, space, parameters, outputs, " +
+        "experiments), code signals that say how simplified it is, and a one-factor-at-a-time sensitivity sweep " +
+        "that ranks the parameters by how much they move a chosen outcome. Call this before writing a review, then " +
+        "write the review yourself from these numbers. Nothing here changes the model permanently (each sweep point " +
+        "runs setup + N ticks). Returns {inventory, code_signals, parameters, outputs, sensitivity, notes}.",
+      schema: z.object({
+        ticks: z.number().int().min(1).max(400).default(100),
+        metric: z.string().optional().describe("reporter to measure; defaults to the first monitor, else `count turtles`"),
+        params: z.array(z.string()).optional().describe("parameters to sweep; defaults to every slider/switch/chooser"),
+      }),
+      run: async (a: { ticks: number; metric?: string; params?: string[] }) => {
+        const widgets = mc.spec.widgets;
+        const number = (v: number | string, d: number) => (typeof v === "number" ? v : Number(v) || d);
+        const knobs = widgets.filter(
+          (w): w is Extract<Widget, { kind: "slider" }> => w.kind === "slider",
+        );
+        const switches = widgets.filter((w): w is Extract<Widget, { kind: "switch" }> => w.kind === "switch");
+        const choosers = widgets.filter((w): w is Extract<Widget, { kind: "chooser" }> => w.kind === "chooser");
+        const monitors = widgets.filter((w): w is Extract<Widget, { kind: "monitor" }> => w.kind === "monitor");
+        const plots = widgets.filter((w): w is Extract<Widget, { kind: "plot" | "chart" }> => w.kind === "plot" || w.kind === "chart");
+        const metric = a.metric ?? monitors[0]?.reporter ?? "count turtles";
+        const wanted = a.params?.length
+          ? a.params
+          : knobs.map((k) => k.variable).concat(switches.map((k) => k.variable), choosers.map((k) => k.variable));
+
+        const code = mc.spec.code;
+        const code_signals = {
+          stochastic: /\brandom(-float|-normal|-poisson|-exponential)?\b|\bone-of\b|\bn-of\b/.test(code),
+          spatial: /\bpatch(es)?\b|\bdiffuse\b/.test(code),
+          breeds: (code.match(/\bbreed\s*\[/g) ?? []).length,
+          links_or_network: /\blink|\bcreate-links|\bnw:|\bnetwork\b/.test(code),
+          time_varying_parameters: /\bticks\b/.test(code),
+          procedures: (code.match(/^\s*to(-report)?\s+/gm) ?? []).length,
+        };
+
+        const pointsFor = (name: string): number[] => {
+          const knob = knobs.find((k) => k.variable === name);
+          if (knob) {
+            const lo = number(knob.min, 0), hi = number(knob.max, 100), mid = number(knob.default, (lo + hi) / 2);
+            return [lo, Math.min(hi, Math.max(lo, mid)), hi];
+          }
+          const sw = switches.find((k) => k.variable === name);
+          if (sw) return [0, 1];
+          return [];
+        };
+
+        const measure = async (name: string | null, value: number): Promise<number | null> => {
+          if (name) await bridge.runCode(`set ${name} ${value}`, 4000);
+          await bridge.runCode("setup", 8000);
+          await bridge.runCode(`repeat ${a.ticks} [ go ]`, 6000 + a.ticks * 8);
+          const r = await bridge.report(metric);
+          return r.ok && typeof r.value === "number" ? r.value : null;
+        };
+
+        const sensitivity: Array<Record<string, unknown>> = [];
+        for (const name of wanted) {
+          const points = pointsFor(name);
+          if (!points.length) continue;
+          const values: Array<{ value: number; metric: number | null }> = [];
+          for (const value of points) values.push({ value, metric: await measure(name, value) });
+          const nums = values.map((v) => v.metric).filter((v): v is number => v !== null);
+          if (!nums.length) {
+            sensitivity.push({ parameter: name, points: values, note: `could not measure "${metric}"` });
+            continue;
+          }
+          const lo = Math.min(...nums), hi = Math.max(...nums);
+          const first = nums[0] as number;
+          const last = nums[nums.length - 1] as number;
+          const base = Math.abs(first) < 1e-9 ? 0 : (hi - lo) / Math.abs(first);
+          sensitivity.push({
+            parameter: name,
+            points: values,
+            spread: Number((hi - lo).toFixed(3)),
+            relative_spread: Number((base * 100).toFixed(1)),
+            direction: last >= first ? "increases" : "decreases",
+          });
+        }
+        sensitivity.sort((x, y) => Number(y.relative_spread ?? -1) - Number(x.relative_spread ?? -1));
+
+        return {
+          ok: true,
+          inventory: {
+            title: mc.spec.title || "(untitled)",
+            procedures: code_signals.procedures,
+            widgets: mc.describeWidgets(),
+            world: mc.describeWorld(),
+            parameters: { sliders: knobs.length, switches: switches.length, choosers: choosers.length },
+            outputs: {
+              monitors: monitors.map((m) => m.reporter),
+              plots: plots.map((p) => p.title),
+            },
+            experiments: mc.spec.experiments.map((e) => e.name),
+          },
+          code_signals,
+          metric,
+          ticks: a.ticks,
+          sensitivity,
+          notes: [
+            sensitivity.length ? "Sensitivity is one-factor-at-a-time at the ends of each range, so interaction effects are not measured — say so in the review." : "No numeric parameters were found to sweep; rank factors qualitatively and say the ranking is not measured.",
+            "The model is left in the last sweep state; run `setup` before showing it to the user.",
+            "Validation status cannot come from the code: state which data would be required and that it is absent unless the user supplied it.",
+          ],
+        };
       },
     },
     {

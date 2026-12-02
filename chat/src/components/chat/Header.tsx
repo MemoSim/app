@@ -53,6 +53,7 @@ export default function Header({
   onUnlock,
   onOpenHistory,
   onOpenDiagnostics,
+  onReview,
   llmLastError,
 }: {
   mode: "web" | "desktop";
@@ -77,6 +78,8 @@ export default function Header({
   onUnlock?: () => void;
   onOpenHistory?: () => void;
   onOpenDiagnostics?: () => void;
+  /** Ask the assistant for a critical review (omissions, simplification, validation gaps, sensitivity). */
+  onReview?: () => void;
   llmLastError?: string;
 }) {
   const [menu, setMenu] = useState(false);
@@ -167,6 +170,9 @@ export default function Header({
                 </button>
               ))}
               <div className="my-1" style={{ borderTop: "1px solid var(--border)" }} />
+              <button className="menu-item" onClick={() => { setMenu(false); onReview?.(); }} role="menuitem">
+                <Icon name="search" size={14} /> Review this model
+              </button>
               <button className="menu-item" onClick={() => { setMenu(false); onOpenDiagram(); }} role="menuitem">
                 <Icon name="widget" size={14} /> Stock &amp; flow editor
               </button>

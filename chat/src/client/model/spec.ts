@@ -178,6 +178,8 @@ export const experimentSchema = z.object({
 export type ExperimentSpec = z.output<typeof experimentSchema>;
 
 export type ModelSpec = {
+  /** The model's own name (the `<model title>` attribute and the window title). */
+  title: string;
   code: string;
   info: string;
   /** MemoSim Story tab: an HTML document rendered in the app's Story tab (desktop). */
@@ -191,11 +193,11 @@ export type ModelSpec = {
 };
 
 export function emptySpec(): ModelSpec {
-  return { code: "", info: "", story: "", world: worldSchema.parse({}), widgets: [], experiments: [], sdm: null };
+  return { title: "", code: "", info: "", story: "", world: worldSchema.parse({}), widgets: [], experiments: [], sdm: null };
 }
 
 /** Fill fields that older saved projects do not have. */
 export function normalizeSpec(s: Partial<ModelSpec> | undefined): ModelSpec {
   const e = emptySpec();
-  return { ...e, ...(s ?? {}), story: s?.story ?? "", world: { ...e.world, ...(s?.world ?? {}) }, widgets: s?.widgets ?? [], experiments: s?.experiments ?? [], sdm: s?.sdm ?? null };
+  return { ...e, ...(s ?? {}), title: s?.title ?? "", story: s?.story ?? "", world: { ...e.world, ...(s?.world ?? {}) }, widgets: s?.widgets ?? [], experiments: s?.experiments ?? [], sdm: s?.sdm ?? null };
 }

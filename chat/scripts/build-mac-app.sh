@@ -169,7 +169,27 @@ APP="$DIST/$APP_NAME.app"
 [ -d "$APP" ] || die "jpackage did not produce $APP"
 # jpackage can leave a path to the build folder; make sure the launcher config is relocatable
 grep -q "$B" "$APP/Contents/app/$APP_NAME.cfg" && die "launcher config contains build paths"
+# ---- register as the app that opens NetLogo models ------------------------------------------------------------
+# Without this, a double-clicked .nlogox goes to NetLogo.app (or nowhere when NetLogo is not installed), which is
+# the "models do not open with MemoSim" complaint. CFBundleDocumentTypes also makes Preview/Drag & Drop work.
+PLIST="$APP/Contents/Info.plist"
+if ! /usr/libexec/PlistBuddy -c "Print :CFBundleDocumentTypes" "$PLIST" >/dev/null 2>&1; then
+  say "registering NetLogo document types"
+  /usr/libexec/PlistBuddy -c "Add :CFBundleDocumentTypes array" "$PLIST"
+  i=0
+  for ext in nlogox nlogo nlogo3d nls; do
+    /usr/libexec/PlistBuddy \
+      -c "Add :CFBundleDocumentTypes:$i dict" \
+      -c "Add :CFBundleDocumentTypes:$i:CFBundleTypeName string NetLogo model" \
+      -c "Add :CFBundleDocumentTypes:$i:CFBundleTypeRole string Editor" \
+      -c "Add :CFBundleDocumentTypes:$i:LSHandlerRank string Default" \
+      -c "Add :CFBundleDocumentTypes:$i:CFBundleTypeExtensions array" \
+      -c "Add :CFBundleDocumentTypes:$i:CFBundleTypeExtensions:0 string $ext" "$PLIST"
+    i=$((i+1))
+  done
+fi
 codesign --force --deep -s - "$APP" 2>&1 | tail -1 || true
+touch "$APP"
 echo "    $APP ($(du -sh "$APP" | cut -f1))"
 
 # ---- 5b. installer (.dmg / .pkg) ----------------------------------------------------------------------------------
@@ -202,6 +222,8 @@ if [ "$INSTALL" = 1 ]; then
   rm -rf "$TARGET/$APP_NAME.app"; ditto "$APP" "$TARGET/$APP_NAME.app"
   xattr -cr "$TARGET/$APP_NAME.app" 2>/dev/null || true
   touch "$TARGET/$APP_NAME.app"
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
+    -f "$TARGET/$APP_NAME.app" 2>/dev/null || true
   echo "    installed: $TARGET/$APP_NAME.app   (open from Launchpad / Spotlight / Finder)"
 fi
 say "done"

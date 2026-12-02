@@ -83,6 +83,9 @@ export interface ModelEngine {
 
   /** Export the current model as `.nlogox`. */
   exportModel(): Promise<string>;
+
+  /** Desktop only: rename the open model (window title + what Save writes). */
+  setModelTitle?(title: string): Promise<{ ok: boolean; title?: string; errors?: Array<{ message: string }> }>;
   /** Native compiler-generated SDM procedures, not a second translation/solver. */
   getSystemDynamicsCode?(): Promise<ReporterResult>;
 

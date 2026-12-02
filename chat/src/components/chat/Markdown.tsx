@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { copyText } from "@/lib/clipboard";
 import ReactMarkdown from "react-markdown";
 import { dirOf, textOf } from "@/lib/bidi";
 
@@ -19,12 +20,9 @@ function CodeBlock({ children, node: _node, ...props }: { node?: unknown } & Rea
   const ref = useRef<HTMLPreElement>(null);
   const [copied, setCopied] = useState(false);
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(ref.current?.innerText ?? "");
+    if (await copyText(ref.current?.innerText ?? "")) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1400);
-    } catch {
-      /* clipboard unavailable (no permission) — no UI change */
     }
   }
   return (

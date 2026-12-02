@@ -187,6 +187,7 @@ export function parseNlogox(xml: string): ModelSpec {
   const model = doc.getElementsByTagName("model")[0];
   if (!model) return emptySpec();
 
+  const title = model.getAttribute("title") || "";
   const code = doc.getElementsByTagName("code")[0]?.textContent || "";
   const info = doc.getElementsByTagName("info")[0]?.textContent || "";
   const story = doc.getElementsByTagName("story")[0]?.textContent || "";
@@ -252,5 +253,5 @@ export function parseNlogox(xml: string): ModelSpec {
     sdm = { dt, stocks, flows, converters, layout: positions, bindings };
   }
 
-  return { code, info, story, world, widgets, experiments, sdm };
+  return { title, code, info, story, world, widgets, experiments, sdm };
 }

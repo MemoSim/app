@@ -223,7 +223,7 @@ export function serialize(spec: ModelSpec): string {
   const view = `    <view x="${viewX}" y="10" width="${pxW}" height="${pxH}" frameRate="30.0" fontSize="10" patchSize="${wd.patchSize}" minPxcor="${wd.minPxcor}" maxPxcor="${wd.maxPxcor}" minPycor="${wd.minPycor}" maxPycor="${wd.maxPycor}" wrappingAllowedX="${wd.wrapX}" wrappingAllowedY="${wd.wrapY}" showTickCounter="true" tickCounterLabel="ticks" updateMode="${wd.updateMode === "ticks" ? 1 : 0}"></view>`;
   const widgets = [view, ...placed.map(widgetXml)].join("\n");
   return `<?xml version="1.0" encoding="utf-8"?>
-<model version="NetLogo 7.0.0" snapToGrid="false">
+<model version="NetLogo 7.0.0"${spec.title && spec.title.trim() ? ` title="${esc(spec.title.trim())}"` : ""} snapToGrid="false">
   <code>${cdata(spec.code)}</code>
   <widgets>
 ${widgets}

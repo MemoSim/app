@@ -90,6 +90,11 @@ export class DesktopEngine implements ModelEngine {
     return r.ok ? { ok: true } : { ok: false, errors: r.errors ?? [{ message: "model failed to load" }] };
   }
 
+  async setModelTitle(title: string): Promise<{ ok: boolean; title?: string; errors?: Array<{ message: string }> }> {
+    const r = await this.call("setTitle", { title });
+    return r.ok ? { ok: true, title: typeof r.title === "string" ? r.title : title } : { ok: false, errors: r.errors };
+  }
+
   async getSystemDynamicsCode(): Promise<ReporterResult> {
     const r = await this.call("getSystemDynamicsCode");
     return r.ok && typeof r.code === "string" ? { ok: true, value: r.code } : { ok: false, error: r.errors?.map((e) => e.message).join("\n") || "Generated procedures require an updated desktop bridge." };

@@ -1,5 +1,6 @@
 "use client";
 
+import { copyText } from "@/lib/clipboard";
 import { useState } from "react";
 import Icon from "@/components/ui/Icon";
 
@@ -45,7 +46,7 @@ export default function Diagnostics({
       `time: ${new Date().toISOString()}`,
       ...entries.map((e) => `${new Date(e.at).toISOString()} [${e.kind}] ${e.text}`),
     ].join("\n");
-    void navigator.clipboard?.writeText(text);
+    void copyText(text);
   };
 
   return (

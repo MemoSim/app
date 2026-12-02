@@ -12,7 +12,7 @@ import org.nlogo.api.{ FileIO, ModelReader, Version }
 import org.nlogo.awt.UserCancelException
 import org.nlogo.core.{ I18N, Model }
 import org.nlogo.fileformat.{ ConversionError, ConversionWithErrors, ErroredConversion, FailedConversionResult }
-import org.nlogo.swing.{ BrowserLauncher, Button, FileDialog, MessageDialog, OptionPane }
+import org.nlogo.swing.{ Button, FileDialog, MessageDialog }
 import org.nlogo.workspace.{ ModelTracker, OpenModel, SaveModel },
   OpenModel.{ Controller => OpenModelController },
   SaveModel.{ Controller => SaveModelController }
@@ -22,24 +22,36 @@ import scala.util.Try
 class FileController(owner: Component, modelTracker: ModelTracker) extends OpenModelController with SaveModelController {
   // OpenModel.Controller methods
   def errorOpeningURI(uri: URI, exception: Exception): Unit = {
-    println(exception)
+    // MemoSim: a modal box here stops a double-click open dead. Log it and let the caller show the state.
+    SilencedDialogs.log("open", s"$uri: ${exception.getMessage}")
     exception.printStackTrace()
-    new OptionPane(owner, I18N.gui.get("common.messages.error"),
-                   I18N.gui.getN("file.open.error.unableToOpen", Paths.get(uri).toString, exception.getMessage),
-                   OptionPane.Options.Ok, OptionPane.Icons.error)
   }
 
   def errorAutoconvertingModel(res: FailedConversionResult): Option[Model] =
     showAutoconversionError(res, "model")
 
+  /**
+   * MemoSim answers the autoconversion dialog itself: open the best-effort conversion when there is one,
+   * otherwise the untouched original, and write what happened to `model-open.log`. The user asked for
+   * models to open without hunting for a Cancel button first.
+   */
   def showAutoconversionError(res: FailedConversionResult, base: String): Option[Model] = {
-    res.errors.foreach(_.errors.foreach { e =>
-      println(e)
-      e.printStackTrace()
-    })
-    val dialog = new AutoConversionErrorDialog(owner, base)
-    dialog.doShow(res)
-    dialog.modelToOpen
+    res.errors.foreach { error =>
+      error.errors.foreach { e => e.printStackTrace() }
+      SilencedDialogs.log("autoconversion",
+        s"${error.conversionDescription} / ${error.componentDescription}: " +
+          error.errors.map(_.getMessage).mkString("; "))
+    }
+    // FailedConversionResult is sealed with exactly these two shapes
+    val chosen = res match {
+      case ConversionWithErrors(_, bestEffort, _) =>
+        SilencedDialogs.log("autoconversion", "opened the partially converted model")
+        Option(bestEffort)
+      case ErroredConversion(original, _) =>
+        SilencedDialogs.log("autoconversion", "conversion failed; opened the unconverted model")
+        Option(original)
+    }
+    chosen
   }
 
   @throws(classOf[IllegalStateException])
@@ -77,28 +89,16 @@ class FileController(owner: Component, modelTracker: ModelTracker) extends OpenM
   }
 
   @throws(classOf[UserCancelException])
-  def checkWithUserBeforeOpeningModelFromFutureVersion(version: String): Unit = {
-    if (new OptionPane(owner, I18N.gui.get("common.messages.warning"),
-                       I18N.gui.getN("file.open.warn.version.newer", Version.version, version),
-                       OptionPane.Options.OkCancel, OptionPane.Icons.warning).getSelectedIndex != 0)
-      throw new UserCancelException()
-  }
+  def checkWithUserBeforeOpeningModelFromFutureVersion(version: String): Unit =
+    SilencedDialogs.log("version", s"model was created in $version (this is ${Version.version}); opening it")
 
   @throws(classOf[UserCancelException])
-  def checkWithUserBeforeOpening3DModelin2D(version: String): Unit = {
-    if (new OptionPane(owner, I18N.gui.get("common.messages.warning"),
-                       I18N.gui.getN("file.open.warn.intwod.openthreed", Version.version, version),
-                       OptionPane.Options.OkCancel, OptionPane.Icons.warning).getSelectedIndex != 0)
-      throw new UserCancelException()
-  }
+  def checkWithUserBeforeOpening3DModelin2D(version: String): Unit =
+    SilencedDialogs.log("3d", s"3D model $version opened in the 2D editor")
 
   @throws(classOf[UserCancelException])
-  def checkWithUserBeforeOpening2DModelin3D(): Unit = {
-   if (new OptionPane(owner, I18N.gui.get("common.messages.warning"),
-                       I18N.gui.getN("file.open.warn.inthreed.opentwod", Version.version),
-                       OptionPane.Options.OkCancel, OptionPane.Icons.warning).getSelectedIndex != 0)
-      throw new UserCancelException()
-  }
+  def checkWithUserBeforeOpening2DModelin3D(): Unit =
+    SilencedDialogs.log("3d", "2D model opened in the 3D editor")
 
   @throws(classOf[UserCancelException])
   def notifyUserNotValidFile(uri: URI): Unit = {
@@ -106,29 +106,14 @@ class FileController(owner: Component, modelTracker: ModelTracker) extends OpenM
       .toOption
       .map(path => I18N.gui.getN("file.open.error.invalidmodel.withPath", path.toString))
       .getOrElse(I18N.gui.get("file.open.error.invalidmodel"))
-    new OptionPane(owner, I18N.gui.get("common.messages.error"), warningText, OptionPane.Options.Ok,
-                   OptionPane.Icons.error)
+    SilencedDialogs.log("invalid-model", warningText)
     throw new UserCancelException()
   }
 
+  /** MemoSim: no "older model" dialog, no detour to a browser — open it and record why it was converted. */
   def showVersionWarningAndGetResponse(version: String): Boolean = {
-    val response = new OptionPane(owner, I18N.gui.get("common.messages.warning"),
-                                  I18N.gui.getN("file.open.warn.version.older", version, Version.version),
-                                  Seq(I18N.gui.get("common.buttons.continue"),
-                                      I18N.gui.get("file.open.warn.version.transitionGuide"),
-                                      I18N.gui.get("file.open.warn.version.autoConverter")),
-                                  OptionPane.Icons.warning).getSelectedIndex
-    response match {
-      case 0 => true
-      case 1 =>
-        BrowserLauncher.openURI(owner,
-          new URI(s"https://docs.netlogo.org/${Version.versionNumberNo3D}/transition.html"))
-        false
-      case 2 =>
-        BrowserLauncher.openURI(owner, new URI("https://convert.netlogo.org"))
-        false
-      case _ => false
-    }
+    SilencedDialogs.log("version", s"older model from $version opened in ${Version.version}")
+    true
   }
 
   def chooseFilePath(modelType: org.nlogo.api.ModelType): Option[java.net.URI] = {
@@ -152,20 +137,15 @@ class FileController(owner: Component, modelTracker: ModelTracker) extends OpenM
     FileIO.ensureExtension(modelTracker.modelNameForDisplay, ModelReader.modelSuffix)
 
   def shouldSaveModelOfDifferingVersion(version: String): Boolean = {
-    Version.compatibleVersion(version) || {
-      new OptionPane(owner, I18N.gui.get("common.messages.error"),
-                     I18N.gui.getN("file.save.warn.savingInNewerVersion", version, Version.version),
-                     Seq(I18N.gui.get("common.buttons.save"),
-                         I18N.gui.get("common.buttons.cancel")),
-                     OptionPane.Icons.error).getSelectedIndex == 0
+    val save = Version.compatibleVersion(version) || {
+      SilencedDialogs.log("save", s"overwriting a $version model with ${Version.version} text")
+      true
     }
+    save
   }
 
-  def warnInvalidFileFormat(format: String): Unit = {
-    new OptionPane(owner, I18N.gui.get("common.messages.warning"),
-                   I18N.gui.getN("file.save.warn.invalidFormat", format), OptionPane.Options.Ok,
-                   OptionPane.Icons.warning)
-  }
+  def warnInvalidFileFormat(format: String): Unit =
+    SilencedDialogs.log("save", s"the selected format ($format) cannot hold every part of this model")
 }
 
 class AutoConversionErrorDialog(owner: Component, keyContext: String) extends MessageDialog(owner, I18N.gui.get("common.buttons.cancel")) {

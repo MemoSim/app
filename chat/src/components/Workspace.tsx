@@ -902,6 +902,24 @@ export default function Workspace({ mode }: { mode: "web" | "desktop" }) {
           onUnlock={unlockModel}
           onOpenHistory={() => setHistoryOpen(true)}
           onOpenDiagnostics={() => setDiagOpen(true)}
+          onReview={() => {
+            if (busyRef.current) return;
+            void startTurn(
+              "Review this model critically, as an outside reviewer rather than its author.\n\n" +
+                "Start by calling model_review (it returns the inventory, code signals and a one-factor-at-a-time " +
+                "sensitivity sweep — pass the parameters you think matter, or none to sweep them all). Then answer in " +
+                "these sections, with numbers where the sweep gives them:\n" +
+                "1. What this model represents, and which factors of the real system it leaves out.\n" +
+                "2. How simplified it is (agent detail, space, time step, stochasticity) and what that simplification costs.\n" +
+                "3. The missing factors ranked by expected impact, each with the direction and rough size of the effect on the outcome.\n" +
+                "4. Verification and validation: what data would be needed, which checks can be done with what is at hand, and where data is lacking.\n" +
+                "5. Three concrete extensions, and what each would let the model answer that it cannot answer now.\n" +
+                "6. New parameters worth adding, and what the model would predict if they were included.\n\n" +
+                "Be concrete and say plainly when something cannot be known from this model. Answer in the language I am writing in.",
+              false,
+              "You asked for a model review",
+            );
+          }}
           llmLastError={llmLastError}
         />
 

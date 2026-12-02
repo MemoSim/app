@@ -37,6 +37,21 @@ class JsApi(bridge: ChatBridge, deliver: (String, String) => Unit, frame: () => 
 
   /** `true` gives the chat pane the whole window (the diagram needs the room); `false` restores the dock. */
   def expandPane(wide: Boolean): Unit = onExpandPane.apply(wide)
+
+  /** Copy through AWT: the WebView's `navigator.clipboard` has no permission plumbing and silently fails. */
+  def copyText(text: String): Boolean =
+    try {
+      val selection = new java.awt.datatransfer.StringSelection(Option(text).getOrElse(""))
+      java.awt.Toolkit.getDefaultToolkit.getSystemClipboard.setContents(selection, selection)
+      true
+    } catch { case _: Throwable => false }
+
+  /** Text currently on the system clipboard, or "" — used by the pane's paste shortcut. */
+  def clipboardText(): String =
+    try {
+      Option(java.awt.Toolkit.getDefaultToolkit.getSystemClipboard
+        .getData(java.awt.datatransfer.DataFlavor.stringFlavor)).map(_.toString).getOrElse("")
+    } catch { case _: Throwable => "" }
 }
 
 
@@ -75,6 +90,37 @@ extends JFXPanel with WindowEvents.CompiledEvent.Handler {
   }
 
   override def handle(e: WindowEvents.CompiledEvent): Unit = if (primary) bridge.onCompiled(e)
+
+  /**
+   * ⌘C/⌘X/⌘V/⌘A inside the chat WebView.
+   *
+   * A JavaFX WebView swallows the standard clipboard keystrokes on macOS: nothing reaches the page, so copying a
+   * reply or pasting into the composer does nothing. Copy and cut go through `document.execCommand`, paste reads
+   * the real clipboard on the AWT side and writes it into the focused field the way React expects (native value
+   * setter + input event), and ⌘A selects the field's content.
+   */
+  private def installClipboardShortcuts(view: WebView, en: WebEngine): Unit = {
+    val scene = view.getScene
+    if (scene == null) return
+    scene.setOnKeyPressed { event =>
+      val modifier = if (ChatPanel.isMac) event.isMetaDown else event.isControlDown
+      if (modifier && !event.isShiftDown && !event.isAltDown) {
+        event.getCode match {
+          case javafx.scene.input.KeyCode.C =>
+            en.executeScript("document.execCommand('copy')"); event.consume()
+          case javafx.scene.input.KeyCode.X =>
+            en.executeScript("document.execCommand('cut')"); event.consume()
+          case javafx.scene.input.KeyCode.A =>
+            en.executeScript(ChatPanel.selectAllJs); event.consume()
+          case javafx.scene.input.KeyCode.V =>
+            val text = apiRef.clipboardText()
+            if (text.nonEmpty) en.executeScript(ChatPanel.pasteJs(text))
+            event.consume()
+          case _ =>
+        }
+      }
+    }
+  }
 
   private def runJs(script: String): Unit =
     Platform.runLater(() => engine.filter(en => ChatPanel.origin(en.getLocation) == allowedOrigin)
@@ -195,6 +241,7 @@ extends JFXPanel with WindowEvents.CompiledEvent.Handler {
     })
 
     setScene(new Scene(view))
+    installClipboardShortcuts(view, en)
     // Wait for the chat server (the bundled one needs a few seconds to boot) instead of showing an error page.
     en.loadContent(ChatPanel.loadingPage)
     val waiter = new Thread(() => {
@@ -250,6 +297,43 @@ object ChatPanel {
   if (System.getProperty("com.sun.webkit.useHTTP2Loader") == null) System.setProperty("com.sun.webkit.useHTTP2Loader", "false")
 
   val verbose: Boolean = System.getProperty("netlogo.chat.debugPort") != null || System.getProperty("netlogo.chat.verbose") != null
+
+  val isMac: Boolean = System.getProperty("os.name").toLowerCase.startsWith("mac")
+
+  /** ⌘A in the chat: select the focused field, or the whole page. */
+  val selectAllJs: String =
+    """(function(){ var el = document.activeElement;
+      |  if (!el) return;
+      |  if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') el.select();
+      |  else document.execCommand('selectAll');
+      |})()""".stripMargin
+
+  /**
+   * Paste into whatever has focus, the way React notices.
+   *
+   * Writing `el.value` directly is invisible to React's own state, so the value is set through the native
+   * prototype setter and an `input` event is dispatched afterwards — the composer then keeps its own text and
+   * the caret lands after the pasted block.
+   */
+  def pasteJs(text: String): String =
+    """(function(text){
+      |  var el = document.activeElement;
+      |  if (!el) return false;
+      |  var tag = el.tagName;
+      |  if (tag === 'TEXTAREA' || tag === 'INPUT') {
+      |    var proto = tag === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      |    var setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
+      |    var start = (el.selectionStart === null || el.selectionStart === undefined) ? el.value.length : el.selectionStart;
+      |    var end = (el.selectionEnd === null || el.selectionEnd === undefined) ? el.value.length : el.selectionEnd;
+      |    setter.call(el, el.value.slice(0, start) + text + el.value.slice(end));
+      |    el.selectionStart = el.selectionEnd = start + text.length;
+      |    el.dispatchEvent(new Event('input', { bubbles: true }));
+      |    return true;
+      |  }
+      |  if (el.isContentEditable) { document.execCommand('insertText', false, text); return true; }
+      |  return false;
+      |})(""" + org.json.simple.JSONValue.toJSONString(text) + ")"
+
 
   /** Check without starting the bundled server (also used to suppress the legacy SDM window). */
   def isEnabled: Boolean =

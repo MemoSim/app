@@ -18,7 +18,7 @@ import org.nlogo.app.App
 import org.nlogo.app.codetab.CodeTab
 import org.nlogo.core.{ AgentKind, CompilerException }
 import org.nlogo.nvm.EngineException
-import org.nlogo.window.Events as WindowEvents
+import org.nlogo.window.{ Events as WindowEvents, SilencedDialogs }
 
 /** Errors raised by code run on behalf of the chat are captured here instead of popping up an error dialog. */
 type Obj = java.util.LinkedHashMap[String, AnyRef]
@@ -115,6 +115,9 @@ class ChatBridge(app: App, emitToJs: String => Unit) {
     case "exportModel"   => exportModel()
     case "listFiles"     => listFiles(str(a, "path"), num(a, "max", 200).toInt)
     case "checkCompiles" => checkCompiles(str(a, "kind"), str(a, "code"))
+    // MemoSim: rename the current model from the chat (2026-12-01).
+    case "setTitle"      => setTitle(str(a, "title"))
+    case "getTitle"      => ok("title" -> onEdt(app.workspace.modelTitle.getOrElse("")))
     case "runExperiment" => runExperiment(str(a, "nlogox"), str(a, "experiment"), num(a, "maxRows", 500).toInt, num(a, "timeoutMs", 600000))
     case "abortExperiment" =>
       runningProcess.foreach(_.destroyForcibly())
@@ -157,6 +160,22 @@ class ChatBridge(app: App, emitToJs: String => Unit) {
 
   /** The live model (with hand edits to widgets, world, info, code) as .nlogox, from NetLogo's own saver. */
   private def exportModel(): Obj = ok("nlogox" -> onEdt(app.fileManager.currentModelAsNlogox()))
+
+  /**
+   * Renames the model: the workspace title (what Save writes and what the window shows) plus a dirty marker so the
+   * rename is not lost. The chat keeps its own copy in the model spec, so this only has to reach the GUI.
+   */
+  private def setTitle(title: String): Obj = {
+    val clean = Option(title).getOrElse("").trim
+    if (clean.isEmpty) return fail("a model title cannot be empty")
+    onEdt {
+      app.workspace.setModelTitle(Some(clean))
+      app.setWindowTitles()
+      new WindowEvents.DirtyEvent(None).raise(app)
+    }
+    SilencedDialogs.log("rename", s"model renamed to \"$clean\"")
+    ok("title" -> onEdt(app.workspace.modelTitle.getOrElse(clean)))
+  }
 
   private def withOutput(o: Obj, buf: java.lang.StringBuilder): Obj = {
     val text = buf.synchronized(buf.toString)
