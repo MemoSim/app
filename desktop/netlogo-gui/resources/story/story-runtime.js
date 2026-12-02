@@ -16,6 +16,49 @@
   var PALETTE = ["#3b82f6", "#ef4444", "#10b981", "#f59e0b", "#8b5cf6", "#ec4899", "#14b8a6", "#f97316",
                  "#6366f1", "#84cc16"];
 
+
+  /* ---------------------------------------------------------------- wording
+   * The story is written by the author, but the runtime draws the buttons, statuses and captions.
+   * They follow the page's language so a Persian story does not end with English chrome.
+   */
+  var STRINGS = {
+    en: { run: "Run", reset: "Reset parameters", compare: "Compare scenarios", press: "press Run to simulate",
+          running: "running…", failed: "run failed", ticksMs: "{n} ticks · {ms} ms",
+          ticksOnly: "{n} ticks", compared: "{n} scenarios compared", afterTicks: "{metric} after {n} ticks",
+          peak: "peak", final: "final", mean: "mean",
+          notRun: "This chart was not run before the export, so it holds no data. Run it inside MemoSim to capture it.",
+          kpiExport: "value at export", snapshot: "Static snapshot of a MemoSim story",
+          snapshotNote: " · The curves are the runs made before the export; interactive charts run inside MemoSim." },
+    fa: { run: "اجرا", reset: "بازنشانی پارامترها", compare: "مقایسهٔ سناریوها", press: "برای شبیه‌سازی «اجرا» را بزنید",
+          running: "در حال اجرا…", failed: "اجرا ناموفق بود", ticksMs: "{n} تیک · {ms} میلی‌ثانیه",
+          ticksOnly: "{n} تیک", compared: "{n} سناریو مقایسه شد", afterTicks: "{metric} پس از {n} تیک",
+          peak: "مقدار اوج", final: "مقدار پایانی", mean: "میانگین",
+          notRun: "این نمودار پیش از خروجی گرفتن اجرا نشد، پس داده‌ای ندارد. برای ثبت، آن را داخل MemoSim اجرا کنید.",
+          kpiExport: "مقدار هنگام خروجی", snapshot: "تصویر ثابت از یک داستان MemoSim",
+          snapshotNote: " · منحنی‌ها همان اجراهایی هستند که پیش از خروجی گرفتن انجام شد؛ نمودارهای تعاملی داخل MemoSim اجرا می‌شوند." },
+    ar: { run: "تشغيل", reset: "إعادة تعيين المعلمات", compare: "مقارنة السيناريوهات", press: "اضغط تشغيل للمحاكاة",
+          running: "جارٍ التشغيل…", failed: "فشل التشغيل", ticksMs: "{n} دورة · {ms} مللي ثانية",
+          ticksOnly: "{n} دورة", compared: "تمت مقارنة {n} سيناريو", afterTicks: "{metric} بعد {n} دورة",
+          peak: "قيمة الذروة", final: "القيمة النهائية", mean: "المتوسط",
+          notRun: "لم يتم تشغيل هذا المخطط قبل التصدير، لذا لا يحتوي على بيانات. شغّله داخل MemoSim لتسجيله.",
+          kpiExport: "القيمة عند التصدير", snapshot: "لقطة ثابتة من قصة MemoSim",
+          snapshotNote: " · المنحنيات هي التشغيلات التي تمت قبل التصدير؛ المخططات التفاعلية تعمل داخل MemoSim." }
+  };
+
+  function lang() {
+    var l = (document.documentElement.getAttribute("lang") || "en").toLowerCase();
+    if (STRINGS[l]) return l;
+    var two = l.slice(0, 2);
+    return STRINGS[two] ? two : "en";
+  }
+
+  function tr(key, vars) {
+    var table = STRINGS[lang()] || STRINGS.en;
+    var text = table[key] !== undefined ? table[key] : STRINGS.en[key];
+    if (vars) Object.keys(vars).forEach(function (k) { text = text.replace("{" + k + "}", vars[k]); });
+    return text;
+  }
+
   /* ---------------------------------------------------------------- bridge */
 
   var pending = Object.create(null);
@@ -207,7 +250,8 @@
     /* keep mixed Persian/Latin runs from reversing: "infectiousness = 40" stays readable */
     ".ms-control span,.ms-control strong,.ms-modelnow span,.ms-legend button,.ms-status,.ms-card-sub{",
     "unicode-bidi: plaintext;text-align:start;}",
-    ".ms-status,.ms-card-sub{unicode-bidi: isolate;direction:ltr;}",
+    /* plaintext, not a forced LTR: a Persian caption reads "۲۰۰ تیک", an English one "200 ticks" */
+    ".ms-status,.ms-card-sub{unicode-bidi: plaintext;}",
     /* ---- rtl -------------------------------------------------------------------------------------- */
     'html[dir="rtl"] body{text-align:right;}',
     'html[dir="rtl"] .ms-story>h1:after{margin-inline-start:0;margin-inline-end:auto;}',
@@ -576,7 +620,7 @@
     node.innerHTML = "";
     var head = el("div", "ms-card-head");
     head.appendChild(el("div", "ms-card-title", spec.title || "Model dynamics"));
-    var sub = el("div", "ms-card-sub", (spec.ticks || 200) + " ticks");
+    var sub = el("div", "ms-card-sub", tr("ticksOnly", { n: spec.ticks || 200 }));
     head.appendChild(sub);
     node.appendChild(head);
 
@@ -593,8 +637,8 @@
     node.appendChild(controls);
 
     var actions = el("div", "ms-actions");
-    var runBtn = el("button", "ms-btn", spec.runLabel || "Run");
-    var resetBtn = el("button", "ms-btn secondary", "Reset parameters");
+    var runBtn = el("button", "ms-btn", spec.runLabel || tr("run"));
+    var resetBtn = el("button", "ms-btn secondary", tr("reset"));
     actions.appendChild(runBtn); actions.appendChild(resetBtn);
     var status = statusLine(actionStatusHolder(actions));
     node.appendChild(actions);
@@ -628,7 +672,7 @@
     function run() {
       if (busy) return;
       busy = true; runBtn.disabled = true; resetBtn.disabled = true;
-      setStatus(status, "running…");
+      setStatus(status, tr("running"));
       var t0 = performance.now();
       api.observe({
         setup: spec.setup === undefined ? "setup" : spec.setup,
@@ -648,9 +692,10 @@
           return { key: s.key, color: s.color, values: vals };
         });
         chart.setData(xs, data);
+        node.setAttribute("data-ms-hasdata", "1");
         renderModelNow(modelNow, r.values);
         var ms = Math.round(performance.now() - t0);
-        setStatus(status, xs.length + " ticks · " + ms + " ms" + (r.warning ? " · " + r.warning : ""));
+        setStatus(status, tr("ticksMs", { n: xs.length, ms: ms }) + (r.warning ? " · " + r.warning : ""));
       });
     }
 
@@ -688,7 +733,7 @@
       });
       if (!list.length) controls.style.display = "none";
       if (spec.runAtLoad) run();
-      else setStatus(status, "press Run to simulate");
+      else setStatus(status, tr("press"));
     });
   }
 
@@ -710,7 +755,7 @@
     node.innerHTML = "";
     var head = el("div", "ms-card-head");
     head.appendChild(el("div", "ms-card-title", spec.title || "Scenario comparison"));
-    head.appendChild(el("div", "ms-card-sub", (spec.metric || "final") + " value after " + (spec.ticks || 200) + " ticks"));
+    head.appendChild(el("div", "ms-card-sub", tr("afterTicks", { metric: tr(spec.metric === "peak" || spec.metric === "mean" ? spec.metric : "final"), n: spec.ticks || 200 })));
     node.appendChild(head);
 
     var canvas = document.createElement("canvas");
@@ -721,7 +766,7 @@
     var legend = el("div", "ms-legend");
     node.appendChild(legend);
     var actions = el("div", "ms-actions");
-    var runBtn = el("button", "ms-btn", spec.runLabel || "Compare scenarios");
+    var runBtn = el("button", "ms-btn", spec.runLabel || tr("compare"));
     actions.appendChild(runBtn);
     var status = statusLine(actionStatusHolder(actions));
     node.appendChild(actions);
@@ -773,7 +818,8 @@
       chain.then(function () {
         busy = false; runBtn.disabled = false;
         bar.setData(groups, reporters.map(function (r) { return r.key; }));
-        setStatus(status, groups.length + " scenarios compared");
+        node.setAttribute("data-ms-hasdata", "1");
+        setStatus(status, tr("compared", { n: groups.length }));
       });
     });
 
@@ -848,6 +894,69 @@
     booted = true;
     document.documentElement.setAttribute("data-ms-ready", "1");
   }
+
+  /**
+   * Turns the live page into a self-contained document for sharing or printing.
+   *
+   * Outside MemoSim nothing can run the model, so a live chart would be an empty box. Each canvas is replaced
+   * by a PNG of exactly what it draws now, the interactive furniture (controls, buttons, legend, the bridge
+   * script) is removed, and the parameter values the run used stay on the page as chips.
+   */
+  api.__exportSnapshot = function (opts) {
+    var clone = document.documentElement.cloneNode(true);
+
+    var liveCanvases = document.querySelectorAll("canvas.ms-plot");
+    var copyCanvases = clone.querySelectorAll("canvas.ms-plot");
+    for (var i = 0; i < liveCanvases.length; i++) {
+      var live = liveCanvases[i], copy = copyCanvases[i];
+      if (!copy) continue;
+      var card = live.closest(".ms-card");
+      var title = card && card.querySelector(".ms-card-title");
+      if (card && card.getAttribute("data-ms-hasdata") === "1") {
+        var img = document.createElement("img");
+        img.className = "ms-plot";
+        img.setAttribute("alt", title ? title.textContent : "chart");
+        img.setAttribute("style", copy.getAttribute("style") || "");
+        img.setAttribute("src", live.toDataURL("image/png"));
+        copy.parentNode.replaceChild(img, copy);
+      } else {
+        var note = document.createElement("p");
+        note.className = "ms-note";
+        note.textContent = tr("notRun");
+        copy.parentNode.replaceChild(note, copy);
+      }
+    }
+
+    ["script", ".ms-controls", ".ms-actions", ".ms-legend", ".ms-banner", "#ms-base-style + .ms-banner"]
+      .forEach(function (sel) {
+        var nodes = clone.querySelectorAll(sel);
+        for (var n = 0; n < nodes.length; n++) nodes[n].remove();
+      });
+
+    var notes = clone.querySelectorAll(".ms-kpi-note");
+    for (var q = 0; q < notes.length; q++)
+      if (/click|کلیک|انقر/i.test(notes[q].textContent)) notes[q].textContent = tr("kpiExport");
+
+    var live = clone.querySelectorAll("[data-ms-chart],[data-ms-scenarios],[data-ms-monitor]");
+    for (var k = 0; k < live.length; k++) {
+      live[k].removeAttribute("data-ms-chart");
+      live[k].removeAttribute("data-ms-scenarios");
+      live[k].removeAttribute("data-ms-monitor");
+      live[k].removeAttribute("data-ms-built");
+      live[k].removeAttribute("data-ms-hasdata");
+    }
+
+    var body = clone.querySelector("body");
+    if (body) {
+      var footer = document.createElement("p");
+      footer.className = "ms-note";
+      footer.style.marginTop = "32px";
+      footer.textContent = tr("snapshot") + (opts && opts.when ? " · " + opts.when : "") + tr("snapshotNote");
+      body.appendChild(footer);
+    }
+
+    return "<!DOCTYPE html>\n" + clone.outerHTML;
+  };
 
   /** Called by MemoSim right after it attaches the bridge (Java -> JS). */
   api.__bridgeReady = function () {

@@ -108,7 +108,9 @@ class StoryTab(getModelDir: () => String, app: App)
       val path = FileDialog.showFiles(this, I18N.gui.get("tabs.story.export.title"), java.awt.FileDialog.SAVE,
                                       baseName.replaceAll("[\\\\/:*?\"<>|]", "_") + " - story.html")
       val target = if (path.toLowerCase.endsWith(".html")) path else path + ".html"
-      Files.writeString(Paths.get(target), htmlPanel.fullPage, StandardCharsets.UTF_8)
+      // The page turns its canvases into pictures of the runs made so far: outside MemoSim nothing can run the
+      // model, so a live chart would be an empty box in the saved file.
+      Files.writeString(Paths.get(target), htmlPanel.snapshot().getOrElse(htmlPanel.fullPage), StandardCharsets.UTF_8)
     } catch {
       case _: UserCancelException => // the user closed the dialog
       case e: Exception =>
@@ -216,6 +218,30 @@ class StoryTab(getModelDir: () => String, app: App)
       catch { case _: Throwable => () }))
 
     def fullPage: String = page
+
+    /**
+     * Asks the page for its self-contained export: every chart as a PNG of what it draws now, no bridge, no
+     * controls. Runs on the JavaFX thread and waits for it, because the caller is a Swing action handler.
+     * `None` (caller falls back to the live page) if the page is not ready or has nothing to export.
+     */
+    def snapshot(): Option[String] = {
+      val target = engine
+      if (target.isEmpty) return None
+      val task = new java.util.concurrent.FutureTask[String](new java.util.concurrent.Callable[String] {
+        override def call(): String =
+          try target.get.executeScript(
+            "window.MemoStory && window.MemoStory.__exportSnapshot" +
+              " ? window.MemoStory.__exportSnapshot({ when: new Date().toLocaleString() }) : ''"
+          ) match {
+            case text: String => text
+            case _            => ""
+          }
+          catch { case _: Throwable => "" }
+      })
+      Platform.runLater(task)
+      try Option(task.get(8, java.util.concurrent.TimeUnit.SECONDS)).filter(_.trim.nonEmpty)
+      catch { case _: Throwable => None }
+    }
 
     def setPage(body: String): Unit = {
       page = StoryPage.document(body)
