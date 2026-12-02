@@ -601,6 +601,7 @@ class App(args: App.CommandLineArgs) extends AppInterface with LinkChild with Ex
       Splash.endSplash()
 
       frame.setVisible(true)
+      openPendingModel()
       org.nlogo.chat.FullScreen.install(frame)
       frame.setZoomFactor(NetLogoPreferences.getFloat("zoomFactor", 1))
 
@@ -697,6 +698,23 @@ class App(args: App.CommandLineArgs) extends AppInterface with LinkChild with Ex
     def createZoomMenu:  JMenu = new ZoomMenu(frame)
   }
 
+  /**
+   * A model opened from the command line (or by double-clicking in the Finder) is NOT loaded here.
+   *
+   * Opening it during startup runs `libraryOpen` inside the modal progress panel, which is displayed on a frame
+   * that is not visible yet: the app then sits on its splash screen forever. The file is remembered and opened
+   * once the window is up (see `openPendingModel`).
+   */
+  private var pendingModelToOpen: Option[String] = None
+
+  private def openPendingModel(): Unit =
+    pendingModelToOpen.foreach { file =>
+      pendingModelToOpen = None
+      javax.swing.SwingUtilities.invokeLater(() => try libraryOpen(file) catch {
+        case t: Throwable => SilencedDialogs.log("open", s"could not open $file: ${t.getMessage}")
+      })
+    }
+
   private def loadDefaultModel(): Unit = {
     args.model match {
       case Some(App.ModelArgType.Model(file)) =>
@@ -706,8 +724,9 @@ class App(args: App.CommandLineArgs) extends AppInterface with LinkChild with Ex
           // there's still a model loaded ev 3/7/06
           fileManager.newModel()
           open(file)
-        } else { // --open from command line
-          libraryOpen(file)
+        } else { // --open from command line / by double-click
+          pendingModelToOpen = Some(file)
+          fileManager.newModel()
         }
 
       case Some(App.ModelArgType.Magic(name)) =>

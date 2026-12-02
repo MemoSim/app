@@ -143,10 +143,23 @@ extends JFXPanel with WindowEvents.CompiledEvent.Handler {
       val menuMask = java.awt.Toolkit.getDefaultToolkit.getMenuShortcutKeyMaskEx
       if ((e.getModifiersEx & menuMask) == 0) return false
       val focusOwner = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager.getFocusOwner
+      // The JFXPanel is focusable itself, but Swing may hold the focus in a child of the dock instead, so the
+      // test is "the focus is inside this pane", not "it is exactly this component".
       val inChat =
-        focusOwner != null && ((focusOwner eq ChatPanel.this) ||
-          javax.swing.SwingUtilities.isDescendingFrom(focusOwner, ChatPanel.this))
-      if (!inChat) return false
+        focusOwner != null && (
+          (focusOwner eq ChatPanel.this) ||
+          javax.swing.SwingUtilities.isDescendingFrom(focusOwner, ChatPanel.this) ||
+          (ChatPanel.this.getParent != null &&
+            javax.swing.SwingUtilities.isDescendingFrom(focusOwner, ChatPanel.this.getParent)))
+      if (!inChat) {
+        ChatPanel.clipboardDebug.foreach { path =>
+          try java.nio.file.Files.writeString(java.nio.file.Paths.get(path),
+            s"key=${e.getKeyCode} focusOwner=${if (focusOwner == null) "null" else focusOwner.getClass.getName}\n",
+            java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND)
+          catch { case _: Throwable => () }
+        }
+        return false
+      }
       val consumed = e.getKeyCode match {
         case java.awt.event.KeyEvent.VK_C => chatClipboard("copy")
         case java.awt.event.KeyEvent.VK_X => chatClipboard("cut")
@@ -168,8 +181,8 @@ extends JFXPanel with WindowEvents.CompiledEvent.Handler {
     val en = engineOpt.get
     try {
       what match {
-        case "copy"      => Platform.runLater(() => runQuietly(en, "document.execCommand('copy')")); true
-        case "cut"       => Platform.runLater(() => runQuietly(en, "document.execCommand('cut')")); true
+        case "copy"      => Platform.runLater(() => copySelection(en, cut = false)); true
+        case "cut"       => Platform.runLater(() => copySelection(en, cut = true)); true
         case "selectAll" => Platform.runLater(() => runQuietly(en, ChatPanel.selectAllJs)); true
         case "paste" =>
           val text = apiRef.clipboardText()
@@ -193,6 +206,22 @@ extends JFXPanel with WindowEvents.CompiledEvent.Handler {
         false
     }
   }
+
+  /**
+   * Copy what is selected, from Java.
+   *
+   * `document.execCommand('copy')` is a silent no-op in a JavaFX WebView (no user-gesture plumbing), so the
+   * selection is read out of the page — a field's selected range or the page selection — and written to the
+   * system clipboard through AWT, which always works.
+   */
+  private def copySelection(en: WebEngine, cut: Boolean): Unit =
+    try {
+      val selected = String.valueOf(en.executeScript(ChatPanel.selectionJs))
+      if (selected.isEmpty) { SilencedDialogs.log("clipboard", "copy: nothing selected"); return }
+      apiRef.copyText(selected)
+      if (cut) en.executeScript("document.execCommand('delete')")
+      SilencedDialogs.log("clipboard", s"${if (cut) "cut" else "copy"}: ${selected.length} chars")
+    } catch { case t: Throwable => SilencedDialogs.log("clipboard", s"copy failed: ${t.getMessage}") }
 
   private def runQuietly(en: WebEngine, script: String): Unit =
     try en.executeScript(script)
@@ -378,6 +407,21 @@ object ChatPanel {
   val verbose: Boolean = System.getProperty("netlogo.chat.debugPort") != null || System.getProperty("netlogo.chat.verbose") != null
 
   val isMac: Boolean = System.getProperty("os.name").toLowerCase.startsWith("mac")
+
+  /** `-Dmemosim.clipboard.debug=/tmp/x` records which component held focus for an unfired shortcut. */
+  val clipboardDebug: Option[String] = Option(System.getProperty("memosim.clipboard.debug")).filter(_.nonEmpty)
+
+  /** The selected text: the focused field's selection, else the page selection. */
+  val selectionJs: String =
+    """(function(){
+      |  var el = document.activeElement;
+      |  if (el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT')) {
+      |    var start = el.selectionStart, end = el.selectionEnd;
+      |    if (start !== null && end !== null && end > start) return el.value.substring(start, end);
+      |  }
+      |  var sel = window.getSelection ? String(window.getSelection()) : '';
+      |  return sel || '';
+      |})()""".stripMargin
 
   /** ⌘A in the chat: select the focused field, or the whole page. */
   val selectAllJs: String =
