@@ -20,7 +20,7 @@ import netscape.javascript.JSObject
 import org.json.simple.JSONValue
 
 import org.nlogo.app.App
-import org.nlogo.window.Events as WindowEvents
+import org.nlogo.window.{ Events as WindowEvents, SilencedDialogs }
 
 /** Object exposed to the page as `window.nlDesktop`. Must be public with public methods (JavaFX reflection). */
 class JsApi(bridge: ChatBridge, deliver: (String, String) => Unit, frame: () => Option[JFrame], ready: () => Unit = () => (),
@@ -102,24 +102,32 @@ extends JFXPanel with WindowEvents.CompiledEvent.Handler {
   private def installClipboardShortcuts(view: WebView, en: WebEngine): Unit = {
     val scene = view.getScene
     if (scene == null) return
-    scene.setOnKeyPressed { event =>
+    // a filter, not a handler: the WebView consumes the keystroke itself before a bubbling handler would see it
+    scene.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, (event: javafx.scene.input.KeyEvent) => {
       val modifier = if (ChatPanel.isMac) event.isMetaDown else event.isControlDown
       if (modifier && !event.isShiftDown && !event.isAltDown) {
-        event.getCode match {
-          case javafx.scene.input.KeyCode.C =>
-            en.executeScript("document.execCommand('copy')"); event.consume()
-          case javafx.scene.input.KeyCode.X =>
-            en.executeScript("document.execCommand('cut')"); event.consume()
-          case javafx.scene.input.KeyCode.A =>
-            en.executeScript(ChatPanel.selectAllJs); event.consume()
-          case javafx.scene.input.KeyCode.V =>
-            val text = apiRef.clipboardText()
-            if (text.nonEmpty) en.executeScript(ChatPanel.pasteJs(text))
-            event.consume()
-          case _ =>
+        // An exception thrown out of an FX event handler becomes NetLogo's fatal error dialog, so every path
+        // here is guarded: a clipboard shortcut must never be able to take the app down.
+        try {
+          event.getCode match {
+            case javafx.scene.input.KeyCode.C =>
+              en.executeScript("document.execCommand('copy')"); event.consume()
+            case javafx.scene.input.KeyCode.X =>
+              en.executeScript("document.execCommand('cut')"); event.consume()
+            case javafx.scene.input.KeyCode.A =>
+              en.executeScript(ChatPanel.selectAllJs); event.consume()
+            case javafx.scene.input.KeyCode.V =>
+              val text = apiRef.clipboardText()
+              if (text.nonEmpty) en.executeScript(ChatPanel.pasteJs(text))
+              event.consume()
+            case _ =>
+          }
+        } catch {
+          case t: Throwable =>
+            SilencedDialogs.log("clipboard", s"${event.getCode}: ${t.getClass.getSimpleName}: ${t.getMessage}")
         }
       }
-    }
+    })
   }
 
   private def runJs(script: String): Unit =
@@ -332,7 +340,7 @@ object ChatPanel {
       |  }
       |  if (el.isContentEditable) { document.execCommand('insertText', false, text); return true; }
       |  return false;
-      |})(""" + org.json.simple.JSONValue.toJSONString(text) + ")"
+      |})(""".stripMargin + org.json.simple.JSONValue.toJSONString(text) + ")"
 
 
   /** Check without starting the bundled server (also used to suppress the legacy SDM window). */
