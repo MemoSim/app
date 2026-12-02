@@ -177,8 +177,12 @@ extends JFXPanel with WindowEvents.CompiledEvent.Handler {
             SilencedDialogs.log("clipboard", "paste: the clipboard holds no text")
             false
           } else {
-            Platform.runLater(() => runQuietly(en, ChatPanel.pasteJs(text)))
-            SilencedDialogs.log("clipboard", s"paste: ${text.length} chars")
+            Platform.runLater(() => {
+              try {
+                val outcome = String.valueOf(en.executeScript(ChatPanel.pasteJs(text)))
+                SilencedDialogs.log("clipboard", s"paste ${text.length} chars -> $outcome")
+              } catch { case t: Throwable => SilencedDialogs.log("clipboard", s"paste failed: ${t.getMessage}") }
+            })
             true
           }
         case _ => false
@@ -390,10 +394,28 @@ object ChatPanel {
    * prototype setter and an `input` event is dispatched afterwards — the composer then keeps its own text and
    * the caret lands after the pasted block.
    */
+  /**
+   * Paste into the chat's composer.
+   *
+   * `document.activeElement` is not reliable inside a WebView: the click that focuses the pane may leave the DOM
+   * focus on `body`, so the script falls back to the first textarea/input on the page (the composer) and focuses
+   * it first. Returns a short status string that the caller logs, so a silent no-op is impossible to miss.
+   */
   def pasteJs(text: String): String =
     """(function(text){
+      |  function editable(el) {
+      |    if (!el) return false;
+      |    var tag = el.tagName;
+      |    return tag === 'TEXTAREA' || tag === 'INPUT' || el.isContentEditable === true;
+      |  }
       |  var el = document.activeElement;
-      |  if (!el) return false;
+      |  if (!editable(el)) {
+      |    var candidate = document.querySelector('textarea') ||
+      |                    document.querySelector('input[type=text]') ||
+      |                    document.querySelector('[contenteditable="true"]');
+      |    if (candidate) { candidate.focus(); el = candidate; }
+      |  }
+      |  if (!editable(el)) return 'no-field';
       |  var tag = el.tagName;
       |  if (tag === 'TEXTAREA' || tag === 'INPUT') {
       |    var proto = tag === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -403,11 +425,13 @@ object ChatPanel {
       |    setter.call(el, el.value.slice(0, start) + text + el.value.slice(end));
       |    el.selectionStart = el.selectionEnd = start + text.length;
       |    el.dispatchEvent(new Event('input', { bubbles: true }));
-      |    return true;
+      |    el.dispatchEvent(new Event('change', { bubbles: true }));
+      |    return 'inserted-into-' + tag.toLowerCase() + '-' + el.value.length;
       |  }
-      |  if (el.isContentEditable) { document.execCommand('insertText', false, text); return true; }
-      |  return false;
+      |  document.execCommand('insertText', false, text);
+      |  return 'inserted-into-contenteditable';
       |})(""".stripMargin + org.json.simple.JSONValue.toJSONString(text) + ")"
+
 
 
   /** Check without starting the bundled server (also used to suppress the legacy SDM window). */

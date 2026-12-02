@@ -55,6 +55,7 @@ export default function Header({
   onOpenDiagnostics,
   onReview,
   onRename,
+  titleOverride,
   llmLastError,
 }: {
   mode: "web" | "desktop";
@@ -83,6 +84,8 @@ export default function Header({
   onReview?: () => void;
   /** Rename the current model (window title, saved file and the project list). */
   onRename?: (title: string) => void;
+  /** A name set in this session that the project row does not know about yet. */
+  titleOverride?: string | null;
   llmLastError?: string;
 }) {
   const [menu, setMenu] = useState(false);
@@ -92,7 +95,7 @@ export default function Header({
   const listRef = useDismiss(() => setList(false));
 
   const current = projects.find((p) => p.id === currentId);
-  const title = current?.title ?? "Untitled model";
+  const title = titleOverride ?? current?.title ?? "Untitled model";
 
   const llmTone = llmOk === null ? "var(--faint)" : !llmConfigured ? "var(--warn)" : llmOk ? "var(--ok)" : "var(--danger)";
   const llmLabel = llmOk === null ? "LLM …" : !llmConfigured ? "LLM not set" : llmOk ? llmModel || "LLM ready" : "LLM offline";

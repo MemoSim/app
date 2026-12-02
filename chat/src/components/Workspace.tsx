@@ -276,7 +276,12 @@ export default function Workspace({ mode }: { mode: "web" | "desktop" }) {
     const id = st.id;
     const snapshot = { history: historyRef.current, items: itemsRef.current, spec: mc.spec };
     const firstUser = itemsRef.current.find((i) => i.role === "user")?.parts.find((p) => p.k === "text");
-    const title = st.title === "Untitled model" && firstUser && firstUser.k === "text" ? firstUser.text.trim().slice(0, 60) : undefined;
+    const specTitle = mc.spec.title?.trim();
+    const derived =
+      st.title === "Untitled model" && firstUser && firstUser.k === "text"
+        ? firstUser.text.trim().slice(0, 60)
+        : undefined;
+    const title = specTitle || derived || (st.title && st.title !== "Untitled model" ? st.title : undefined);
     st.chain = st.chain.then(async () => {
       if (storeRef.current.id !== id || storeRef.current.blocked) return;
       try {
@@ -625,23 +630,29 @@ export default function Workspace({ mode }: { mode: "web" | "desktop" }) {
     const clean = name.replace(/\s+/g, " ").trim().slice(0, 80);
     if (!clean) return;
     const mc = mcRef.current;
-    const id = storeRef.current.id;
+    // Show the name at once: a fresh project has no row to update yet, and the header reads from the row.
+    setLocalTitle(clean);
+    storeRef.current.title = clean; // stops "Untitled model" from being derived again
     try {
-      await bridgeRef.current?.setModelTitle?.(clean);
+      await bridgeRef.current?.setModelTitle?.(clean); // NetLogo window title
     } catch { /* older desktop build: the spec below still carries it */ }
     if (mc) {
-      try { await mc.apply((s) => ({ ...s, title: clean })); } catch { /* keep the project rename */ }
+      try { await mc.apply((s) => ({ ...s, title: clean })); } catch { /* the title still saves with the model */ }
     }
-    if (!id || !mc) return;
+    const id = storeRef.current.id;
+    if (!id || !mc) return; // saved with the next automatic save
     try {
       const r = await api.save(id, storeRef.current.rev, JSON.parse(JSON.stringify({
         history: historyRef.current, items: itemsRef.current, spec: mc.spec,
       })), clean);
       storeRef.current.rev = r.rev;
-      storeRef.current.title = clean;
       refreshProjects();
-    } catch { /* the next automatic save retries */ }
+    } catch { /* a 409 keeps the local title; the next save retries */ }
   }
+
+  const [localTitle, setLocalTitle] = useState<string | null>(null);
+  // a different project means its own name again
+  useEffect(() => { setLocalTitle(null); }, [currentId]);
 
   function send() {
     const text = input.trim();
@@ -742,7 +753,8 @@ export default function Workspace({ mode }: { mode: "web" | "desktop" }) {
     window.addEventListener("mouseup", up);
   }
 
-  const title = projects.find((p) => p.id === currentId)?.title ?? "Untitled model";
+  const storedTitle = projects.find((p) => p.id === currentId)?.title;
+  const title = localTitle ?? storedTitle ?? "Untitled model";
   const engineReady = status === "ready";
 
   /** The desktop chain can give the diagram the whole window instead of the 460 px chat dock. */
@@ -929,6 +941,7 @@ export default function Workspace({ mode }: { mode: "web" | "desktop" }) {
           onOpenHistory={() => setHistoryOpen(true)}
           onOpenDiagnostics={() => setDiagOpen(true)}
           onRename={(name) => { void renameModel(name); }}
+          titleOverride={localTitle}
           onReview={() => {
             if (busyRef.current) return;
             void startTurn(
