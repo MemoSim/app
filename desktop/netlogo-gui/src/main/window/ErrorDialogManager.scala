@@ -99,6 +99,15 @@ class ErrorDialogManager(owner: Component, additionalDialogs: => Map[Class[? <: 
     errorInfo.throwable   = throwable
     errorInfo.context     = Option(context)
     errorInfo.instruction = Option(instruction)
+
+    // MemoSim: an ordinary NetLogo runtime error is reported where the user already looks (the output area and a
+    // log file) instead of a modal dialog that has to be dismissed — and that a refreshing monitor could reopen
+    // every tick. Java-level failures (out of memory, unexpected Throwables) still open their dialog.
+    if (throwable.isInstanceOf[LogoException] && !errorInfo.isOutOfMemory) {
+      RuntimeNotices.report(errorInfo.errorMessage.getOrElse(throwable.toString), debuggingInfo.detailedInformation)
+      return
+    }
+
     val dialog = dialogs.collectFirst {
       case (exType, d) if exType.isInstance(throwable) => d
     }.get

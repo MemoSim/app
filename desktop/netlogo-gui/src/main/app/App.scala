@@ -602,6 +602,13 @@ class App(args: App.CommandLineArgs) extends AppInterface with LinkChild with Ex
 
       frame.setVisible(true)
       openPendingModel()
+
+      // MemoSim: runtime errors land in the model's output area instead of a dialog (see RuntimeNotices)
+      org.nlogo.window.RuntimeNotices.sink = Some { text =>
+        try tabManager.interfaceTab.getOutputArea
+          .append(new org.nlogo.agent.OutputObject("", text, true, false), true)
+        catch { case _: Throwable => () }
+      }
       org.nlogo.chat.FullScreen.install(frame)
       frame.setZoomFactor(NetLogoPreferences.getFloat("zoomFactor", 1))
 
