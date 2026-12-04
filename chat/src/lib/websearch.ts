@@ -42,9 +42,11 @@ async function ddg(query: string): Promise<WebResult[]> {
     body: new URLSearchParams({ q: query }),
     signal: AbortSignal.timeout(12_000),
   });
+  // DDG answers 202 with an "anomaly" page when it throttles a network; treat it as a rejection, not as "no results"
+  if (r.status === 202) throw new Error("DuckDuckGo is rate-limiting this network (HTTP 202)");
   if (!r.ok) throw new Error(`DuckDuckGo HTTP ${r.status}`);
   const html = await r.text();
-  if (/anomaly|captcha/i.test(html.slice(0, 4000))) throw new Error("DuckDuckGo asked for a captcha");
+  if (/anomaly|captcha|unusual traffic/i.test(html)) throw new Error("DuckDuckGo asked for a captcha");
   const out: WebResult[] = [];
   const blocks = html.split(/<div class="result[ "]/).slice(1);
   for (const b of blocks) {
@@ -59,6 +61,7 @@ async function ddg(query: string): Promise<WebResult[]> {
     out.push({ title: stripTags(a[2]!), url, snippet: sn ? stripTags(sn[1]!) : "" });
     if (out.length >= 8) break;
   }
+  if (out.length === 0 && !/class="result/.test(html)) throw new Error("DuckDuckGo returned no results (throttled or blocked)");
   return out;
 }
 
@@ -75,13 +78,41 @@ async function stackExchange(query: string): Promise<WebResult[]> {
   }));
 }
 
+async function github(query: string): Promise<WebResult[]> {
+  // The GitHub search API is keyless (60 calls/hour unauthenticated) and, unlike the scraped engines, it answers
+  // from networks where Google/Bing/DuckDuckGo are throttled — useful for finding NetLogo models and extensions.
+  const u = new URL("https://api.github.com/search/repositories");
+  u.search = new URLSearchParams({ q: `${query} in:name,description,readme`, sort: "stars", order: "desc", per_page: "4" }).toString();
+  const r = await fetch(u, {
+    headers: { "User-Agent": UA, Accept: "application/vnd.github+json", "Accept-Encoding": "gzip" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (r.status === 403 || r.status === 429) throw new Error("GitHub rate limit reached (60/hour without a token)");
+  if (!r.ok) throw new Error(`GitHub HTTP ${r.status}`);
+  const j = (await r.json()) as { items?: Array<{ full_name: string; html_url: string; description?: string; stargazers_count?: number }> };
+  return (j.items ?? []).map((i) => ({
+    title: `${i.full_name} (${i.stargazers_count ?? 0}★)`,
+    url: i.html_url,
+    snippet: (i.description ?? "").slice(0, 300),
+  }));
+}
+
 async function searxng(query: string): Promise<WebResult[]> {
   const base = process.env.SEARXNG_URL;
   if (!base) return [];
   const r = await fetch(`${base.replace(/\/$/, "")}/search?${new URLSearchParams({ q: query, format: "json" })}`, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(12_000) });
   if (!r.ok) throw new Error(`SearXNG HTTP ${r.status}`);
-  const j = (await r.json()) as { results?: Array<{ title: string; url: string; content?: string }> };
-  return (j.results ?? []).slice(0, 8).map((x) => ({ title: x.title, url: x.url, snippet: (x.content ?? "").slice(0, 300) }));
+  const j = (await r.json()) as {
+    results?: Array<{ title: string; url: string; content?: string }>;
+    unresponsive_engines?: Array<[string, string]>;
+  };
+  const out = (j.results ?? []).slice(0, 8).map((x) => ({ title: x.title, url: x.url, snippet: (x.content ?? "").slice(0, 300) }));
+  if (out.length === 0) {
+    // SearXNG reports which upstream engines refused; without this the app would say "nothing found" instead
+    const down = (j.unresponsive_engines ?? []).map(([e, why]) => `${e}: ${why}`).slice(0, 3).join(", ");
+    if (down) throw new Error(`every engine was rejected (${down})`);
+  }
+  return out;
 }
 
 export async function webSearch(query: string): Promise<{ results: WebResult[]; errors: string[] }> {
@@ -91,12 +122,12 @@ export async function webSearch(query: string): Promise<{ results: WebResult[]; 
   if (hit) return hit;
   const errors: string[] = [];
   const withNl = /netlogo/i.test(q) ? q : `netlogo ${q}`;
-  const settled = await Promise.allSettled([ddg(withNl), stackExchange(q.replace(/netlogo/gi, "").trim() || q), searxng(withNl)]);
-  const names = ["DuckDuckGo", "Stack Overflow", "SearXNG"];
+  const settled = await Promise.allSettled([ddg(withNl), stackExchange(q.replace(/netlogo/gi, "").trim() || q), searxng(withNl), github(withNl)]);
+  const names = ["DuckDuckGo", "Stack Overflow", "SearXNG", "GitHub"];
   const merged: WebResult[] = [];
   const seen = new Set<string>();
   settled.forEach((s, i) => {
-    if (s.status === "rejected") { if (i < 2 || process.env.SEARXNG_URL) errors.push(`${names[i]}: ${(s.reason as Error).message}`); return; }
+    if (s.status === "rejected") { if (i !== 2 || process.env.SEARXNG_URL) errors.push(`${names[i]}: ${(s.reason as Error).message}`); return; }
     for (const r of s.value) {
       const k = r.url.replace(/[#?].*$/, "").replace(/\/$/, "").toLowerCase();
       if (seen.has(k)) continue;
