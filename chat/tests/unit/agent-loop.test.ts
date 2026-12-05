@@ -363,3 +363,41 @@ describe("a stream that dies on its own", () => {
     expect(events.some((e) => e.type === "error")).toBe(false);
   });
 });
+
+describe("a reply that only announces the next step", () => {
+  it("continues instead of ending the turn", async () => {
+    let n = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        n++;
+        // 1st: the model narrates the next step in its reasoning and calls nothing - the old loop stopped here
+        if (n === 1) return sse([["thinking", { delta: "Now I will write the setup and go procedures." }], ["done", { finish: "stop" }]]);
+        if (n === 2) return sse([toolCall("c1", "write_code", { code: CODE }), ["done", { finish: "tool_calls" }]]);
+        if (n === 3) return sse([toolCall("c2", "test_model", {}), ["done", { finish: "tool_calls" }]]);
+        return sse([["text", { delta: "Done. All set." }], ["done", { finish: "stop" }]]);
+      }),
+    );
+
+    const bridge = engine();
+    const mc = new ModelController(bridge);
+    const session = new AgentSession();
+    const { events, emit } = capture();
+
+    await runTurn({
+      history: [],
+      userText: "write the model",
+      tools: createTools(bridge, mc, session),
+      mc,
+      bridge,
+      signal: new AbortController().signal,
+      emit,
+      session,
+      planMode: "off",
+    });
+
+    expect(n).toBeGreaterThanOrEqual(3);
+    expect(mc.spec.code).toContain("to setup");
+    expect(events.some((e) => e.type === "notice" && /described the next step/.test(String((e as { text?: string }).text)))).toBe(true);
+  }, 30_000);
+});

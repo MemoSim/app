@@ -14,6 +14,9 @@ import { normalizePlan, planProblems, type ModelPlan } from "./plan";
  * True when the question is about NetLogo itself (syntax, a primitive, an extension such as `gis:`) rather than
  * about the outside world. Such questions must be answered from the bundled reference, never from the web.
  */
+/** Questions already answered from the local reference, so a second identical call can fall through to the web. */
+const answeredLocally = new Map<string, number>();
+
 export function isNetlogoSyntaxQuestion(query: string): boolean {
   if (/\bnetlogo\b/i.test(query)) return true;
   if (/\b(?:gis|nw|matrix|csv|table|array|py|json|time|ls|rnd)\s*[:!]/i.test(query)) return true;
@@ -454,10 +457,14 @@ export function createTools(bridge: ModelEngine, mc: ModelController, session: A
       schema: z.object({ query: z.string().min(3).max(200) }),
       run: async ({ query }: { query: string }) => {
         // The bundled reference already documents every primitive, every extension and 6000 model procedures.
-        // A NetLogo syntax question therefore never needs the network: answer it locally and say so.
-        if (isNetlogoSyntaxQuestion(query)) {
+        // A NetLogo syntax question therefore never needs the network: answer it locally and say so - once.
+        // If the same question comes back, the local answer was not enough, so the second call goes to the web.
+        const key = query.trim().toLowerCase();
+        const alreadyAnswered = answeredLocally.get(key);
+        if (isNetlogoSyntaxQuestion(query) && !query.startsWith("web:") && !(alreadyAnswered && Date.now() - alreadyAnswered < 300_000)) {
           const local = await reference.search(query, "all", 3);
           if (local?.count) {
+            answeredLocally.set(key, Date.now());
             return {
               ok: true,
               text: local.text,

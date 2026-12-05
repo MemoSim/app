@@ -32,7 +32,7 @@ export type UiEvent =
   | { type: "notice"; level: "info" | "warn" | "ok"; text: string }
   | { type: "error"; message: string; errorClass?: string; hint?: string; retryable?: boolean };
 
-const MAX_STEPS_PER_ROUND = 12;
+const MAX_STEPS_PER_ROUND = 20;
 const MAX_REPAIRS = 5;
 const MAX_TOTAL_STEPS = 70;
 const KEEP_TURNS = 8;
@@ -105,7 +105,7 @@ async function* readSse(res: Response): AsyncGenerator<{ event: string; data: an
 }
 
 type RoundEnd = "done" | "steps" | "aborted" | "fatal" | "plan";
-type CallResult = { ok: boolean; text: string; calls: ApiToolCall[]; finish: string; failure?: LlmErrorInfo };
+type CallResult = { ok: boolean; text: string; reasoning: string; calls: ApiToolCall[]; finish: string; failure?: LlmErrorInfo };
 
 const MUTATING = new Set([
   "write_model",
@@ -130,11 +130,12 @@ async function callModel(ctx: Ctx, payload: Record<string, unknown>): Promise<Ca
   const maxAttempts = 4;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    if (signal.aborted) return { ok: false, text: "", calls: [], finish: "", failure: classifyLlmError({ aborted: true }) };
+    if (signal.aborted) return { ok: false, text: "", reasoning: "", calls: [], finish: "", failure: classifyLlmError({ aborted: true }) };
     emit({ type: "phase", phase: "queued", detail: attempt === 0 ? undefined : `retry ${attempt + 1}/${maxAttempts}` });
     const startedAt = Date.now();
     let firstToken = 0;
     let text = "";
+    let reasoning = "";
     let finish = "";
     const calls: ApiToolCall[] = [];
     let failure: LlmErrorInfo | null = null;
@@ -178,6 +179,7 @@ async function callModel(ctx: Ctx, payload: Record<string, unknown>): Promise<Ca
           } else if (ev.event === "done") {
             finish = String(ev.data.finish ?? "");
           } else if (ev.event === "thinking") {
+            reasoning += ev.data.delta;
             emit({ type: "thinking", delta: ev.data.delta });
           } else if (ev.event === "usage") {
             emit({ type: "usage", inputTokens: ev.data.inputTokens ?? 0, outputTokens: ev.data.outputTokens ?? 0, cacheRead: ev.data.cacheRead ?? 0, cacheWrite: ev.data.cacheWrite ?? 0, cost: ev.data.cost ?? null, model: ev.data.model });
@@ -199,13 +201,13 @@ async function callModel(ctx: Ctx, payload: Record<string, unknown>): Promise<Ca
         }
       }
     } catch (err) {
-      if (signal.aborted) return { ok: false, text: "", calls: [], finish: "", failure: classifyLlmError({ aborted: true }) };
+      if (signal.aborted) return { ok: false, text: "", reasoning: "", calls: [], finish: "", failure: classifyLlmError({ aborted: true }) };
       failure = classifyLlmError({ message: (err as Error).message, body: String((err as { cause?: unknown }).cause ?? "") });
     }
 
-    if (!failure) return { ok: true, text, calls, finish };
+    if (!failure) return { ok: true, text, reasoning, calls, finish };
     // Partial answer then a broken stream: keep complete tool calls, they are still valid work.
-    if (gotContent && calls.length) return { ok: true, text, calls, finish };
+    if (gotContent && calls.length) return { ok: true, text, reasoning, calls, finish };
     lastInfo = failure;
 
     if (failure.class === "context_length" && ctx.shrink < 2) {
@@ -225,15 +227,37 @@ async function callModel(ctx: Ctx, payload: Record<string, unknown>): Promise<Ca
       text: `${failure.message}${failure.class === "rate_limit" ? ` Waiting ${(wait / 1000).toFixed(0)}s` : ""} then retrying (${attempt + 2}/${maxAttempts})…`,
     });
     await sleep(wait, signal);
-    if (signal.aborted) return { ok: false, text: "", calls: [], finish: "", failure: classifyLlmError({ aborted: true }) };
+    if (signal.aborted) return { ok: false, text: "", reasoning: "", calls: [], finish: "", failure: classifyLlmError({ aborted: true }) };
   }
 
   const info = lastInfo ?? classifyLlmError({ message: "LLM call failed" });
   emit({ type: "error", message: info.message, errorClass: info.class, hint: info.hint, retryable: info.retryable });
-  return { ok: false, text: "", calls: [], finish: "", failure: info };
+  return { ok: false, text: "", reasoning: "", calls: [], finish: "", failure: info };
 }
 
 /** One LLM <-> tools round (until the model stops calling tools or the per-round step cap). */
+/**
+ * A reply can describe work without doing it: the plan sits in the reasoning ("I will now add the plot"),
+ * the visible text is empty, and no tool is called. Treating that as a finished turn is what makes MemoSim
+ * stop in the middle of a model. This decides whether the turn can honestly end.
+ */
+export function looksUnfinished(text: string, reasoning: string): boolean {
+  const said = `${text}`.trim();
+  if (!said) return true; // nothing was said to the user: never a finished turn
+  const tail = `${reasoning}\n${said}`.slice(-1200);
+  if (/\b(?:all set|everything is (?:done|complete|ready)|nothing else|finished|done)\b/i.test(tail.slice(-300))) return false;
+  return /\b(?:i(?:'| a)?ll|i will|i'm going to|i am going to|let me|next,? i|now i|then i|should now|going to (?:add|write|create|fix|update|build))\b/i.test(tail) ||
+    /(?:حالا|اکنون|می‌خواهم|میخواهم|سپس|بعد از این)/.test(tail);
+}
+
+const CONTINUE_NUDGE =
+  "[Automatic check] Your previous reply ended without calling a tool, but the work was not finished — you described " +
+  "the next step and stopped. Take that step now with a tool (write_code / edit_code / replace_lines / upsert_widgets / " +
+  "set_world / set_info). If the model really is complete, call test_model to prove it compiles and runs, then answer briefly. " +
+  "Do not repeat the plan: act.";
+
+const MAX_NUDGES = 2;
+
 async function agentRound(ctx: Ctx, budget: { steps: number }): Promise<RoundEnd> {
   const { history, tools, mc, bridge, signal, emit, session } = ctx;
   const schemas = toolSchemas(tools);
@@ -241,6 +265,8 @@ async function agentRound(ctx: Ctx, budget: { steps: number }): Promise<RoundEnd
   const sameError = new Map<string, number>();
   let truncations = 0; // replies cut off by the output limit in this round
 
+  let nudges = 0;
+  let tested = false;
   for (let step = 1; step <= MAX_STEPS_PER_ROUND; step++) {
     if (signal.aborted) return "aborted";
     if (ctx.softStop?.()) {
@@ -324,8 +350,24 @@ async function agentRound(ctx: Ctx, budget: { steps: number }): Promise<RoundEnd
         continue;
       }
     }
-    history.push({ role: "assistant", content: text || null, ...(calls.length ? { tool_calls: calls } : {}) });
-    if (!calls.length) return "done";
+    if (!calls.length) {
+      history.push({ role: "assistant", content: text || null });
+      if (looksUnfinished(text, res.reasoning) && nudges < MAX_NUDGES && budget.steps > 0) {
+        nudges++;
+        emit({ type: "notice", level: "warn", text: "The assistant described the next step but did not take it — asking it to continue." });
+        history.push({ role: "user", auto: true, content: CONTINUE_NUDGE });
+        continue;
+      }
+      if (ctx.actions === 0) {
+        emit({
+          type: "notice",
+          level: "warn",
+          text: "The assistant replied without taking any action, so nothing changed in the model. Ask again, or describe the step you want it to perform.",
+        });
+      }
+      return "done";
+    }
+    history.push({ role: "assistant", content: text || null, tool_calls: calls });
 
     let stopRound = false;
     for (const call of calls) {
@@ -382,6 +424,7 @@ async function agentRound(ctx: Ctx, budget: { steps: number }): Promise<RoundEnd
           if (n >= 3) stopRound = true;
         }
       }
+      if (name === "test_model" && success) tested = true;
       emit({ type: "tool_end", id: call.id, result, ok: success, ms });
       history.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result).slice(0, MAX_TOOL_RESULT) });
     }
@@ -456,6 +499,7 @@ export async function runTurn(opts: {
   const signatures = new Map<string, number>();
   const researched = new Set<string>(); // problems already researched in this turn
   let repairs = 0;
+  let continuations = 0; // rounds resumed after the step limit with work still in progress
 
   for (;;) {
     const end = await agentRound(ctx, budget);
@@ -472,6 +516,17 @@ export async function runTurn(opts: {
 
     emit({ type: "phase", phase: "verifying", label: "checking that the model compiles and runs" });
     const problem = await verify(mc, bridge);
+    if (!problem && end === "steps" && mc.dirty && budget.steps > 0 && continuations < 2) {
+      continuations++;
+      emit({ type: "notice", level: "info", text: "The step limit was reached before the model was finished — continuing." });
+      history.push({
+        role: "user",
+        auto: true,
+        content:
+          "[Automatic check] You ran out of steps before the turn was finished. Continue from the current model: finish the remaining code and widgets, then call test_model. Do not start over and do not repeat work that is already applied.",
+      });
+      continue;
+    }
     if (!problem) {
       if (repairs > 0 || opts.auto) emit({ type: "notice", level: "ok", text: "Fixed automatically: the model compiles and runs without errors." });
       emit({ type: "phase", phase: "idle" });
