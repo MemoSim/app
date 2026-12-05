@@ -79,6 +79,14 @@ if [ "$WEB" = 1 ]; then
 fi
 [ -f "$CHAT_DIR/.next-app/standalone/server.js" ] || die "no standalone server build (run without --skip-web)"
 
+# ---- 2b. NetLogo reference index (dictionary, extension docs, guide, models library) --------------------------
+# The assistant answers syntax/extension questions from this index. Without it lookup_primitive and
+# search_reference answer "not available" and every question ends up on the web.
+if [ ! -f "$CHAT_DIR/reference/reference.db" ] || [ -n "$(find "$CHAT_DIR/reference/src" "$SRC/extensions" -newer "$CHAT_DIR/reference/reference.db" -name "*.yaml" -o -newer "$CHAT_DIR/reference/reference.db" -name "USING.md" 2>/dev/null | head -1)" ]; then
+  say "building the NetLogo reference index"
+  (cd "$CHAT_DIR" && node scripts/build-reference.mjs --netlogo "$SRC" 2>&1 | tail -2) || echo "    warning: reference index not built; the assistant will fall back to the web"
+fi
+
 # ---- 3. assemble ----------------------------------------------------------------------------------------------
 say "assembling"
 rm -rf "$B"; mkdir -p "$B/input" "$B/content/server" "$B/content/node/bin" "$B/content/docs" "$B/content/extensions"
@@ -114,6 +122,12 @@ rsync -a --exclude .git "$SRC/models/" "$B/content/models/"
 cp -R "$CHAT_DIR/.next-app/standalone/." "$B/content/server/"
 mkdir -p "$B/content/server/.next-app" && cp -R "$CHAT_DIR/.next-app/static" "$B/content/server/.next-app/static"
 cp -R "$CHAT_DIR/public" "$B/content/server/public"
+# the reference index the assistant searches (server cwd is Contents/server)
+if [ -f "$CHAT_DIR/reference/reference.db" ]; then
+  mkdir -p "$B/content/server/reference" && cp "$CHAT_DIR/reference/reference.db" "$B/content/server/reference/"
+else
+  echo "    note: reference.db missing - the assistant will search the web for syntax"
+fi
 [ -f "$B/content/server/public/nlw/2.15.3.html" ] || echo "    note: NetLogo Web page missing in public/nlw (web edition only)"
 # keep only the macOS arm64/x64 sqlite binaries, drop typescript (not needed at runtime)
 find "$B/content/server/node_modules/better-sqlite3/prebuilds" -name "*.node" ! -name "darwin-*" -delete 2>/dev/null || true

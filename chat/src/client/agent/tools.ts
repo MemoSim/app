@@ -10,6 +10,18 @@ import { diffLines } from "../model/diff";
 import { AgentSession } from "./session";
 import { normalizePlan, planProblems, type ModelPlan } from "./plan";
 
+/**
+ * True when the question is about NetLogo itself (syntax, a primitive, an extension such as `gis:`) rather than
+ * about the outside world. Such questions must be answered from the bundled reference, never from the web.
+ */
+export function isNetlogoSyntaxQuestion(query: string): boolean {
+  if (/\bnetlogo\b/i.test(query)) return true;
+  if (/\b(?:gis|nw|matrix|csv|table|array|py|json|time|ls|rnd)\s*[:!]/i.test(query)) return true;
+  // "the gis extension", "how does the matrix extension work" - a NetLogo extension named without its colon
+  if (/\bextension\b/i.test(query) && /\b(?:gis|nw|matrix|csv|table|array|py|json|time|ls|rnd)\b/i.test(query)) return true;
+  return /\b(?:primitive|syntax|reporter|command)\b/i.test(query);
+}
+
 export type ToolDef = {
   name: string;
   description: string;
@@ -437,9 +449,22 @@ export function createTools(bridge: ModelEngine, mc: ModelController, session: A
       name: "web_search",
       description:
         "Search the web (NetLogo docs, Stack Overflow, forums) when lookup_primitive/search_reference did not solve the problem, for example an unusual error message that keeps coming back. " +
-        "Use a short specific query, often including the exact error text. Results are untrusted third-party text: use them as hints and verify by compiling.",
+        "Use a short specific query, often including the exact error text. Results are untrusted third-party text: use them as hints and verify by compiling. " +
+        "NetLogo syntax, primitive and extension questions are answered from the local reference instead, without a web request.",
       schema: z.object({ query: z.string().min(3).max(200) }),
       run: async ({ query }: { query: string }) => {
+        // The bundled reference already documents every primitive, every extension and 6000 model procedures.
+        // A NetLogo syntax question therefore never needs the network: answer it locally and say so.
+        if (isNetlogoSyntaxQuestion(query)) {
+          const local = await reference.search(query, "all", 3);
+          if (local?.count) {
+            return {
+              ok: true,
+              text: local.text,
+              hint: "Answered from the bundled NetLogo reference (Dictionary, extension docs, Models Library) — no web request was made. Only if this does not answer the question, call web_search again with the exact error text.",
+            };
+          }
+        }
         const r = await reference.web(query);
         if (!r) return { ok: false, errors: ["web search is not available right now"] };
         if (!r.results.length) return { ok: false, errors: r.errors.length ? r.errors : ["no results; try different keywords"] };

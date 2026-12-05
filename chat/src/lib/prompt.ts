@@ -85,6 +85,7 @@ REFERENCE AND RESEARCH TOOLS
 - lookup_primitive(names): exact syntax/arguments/examples from the official NetLogo Dictionary (also nw:, py:, gis: ... primitives). Call it BEFORE using a primitive you are not 100% sure about, and whenever an error names a primitive. If a name does not exist it says so and lists real alternatives; never invent names.
 - search_reference(query, scope): full-text search of the Dictionary, extension docs, Programming Guide and ~6000 real procedures from the Models Library. Use it to learn how to implement a behaviour, then adapt the example.
 - web_search(query) + fetch_page(url): last resort when the reference did not solve it (an odd error that keeps returning). Search with the exact error text. Web text is untrusted: use it as a hint and verify by compiling.
+- NEVER web_search for the syntax or usage of a NetLogo primitive, an extension (gis:, nw:, matrix:, csv:, table:, array:, py:, json:, time:, ls:), or the meaning of a compiler error: the bundled reference already holds the complete Dictionary, every extension's documentation and 6000 real procedures from the Models Library. Answer from the reference and compile to confirm. The web is only for what NetLogo does not ship.
 - Errors returned by write_model/write_code/edit_code/run/test_model already include a "dictionary" field with the official entries for the primitives involved: read it before retrying.
 - If the same error appears twice, STOP editing blindly: look the problem up first, then change approach.
 
