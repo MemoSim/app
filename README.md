@@ -7,6 +7,8 @@ assistant that can read, edit, run and explain models, plus a curated model libr
 - **Project board / manager:** https://github.com/orgs/MemoSim/projects/1 — Unes Jalali <unes.jalali@gmail.com>
 - **Version in this repo:** 1.1.4
 - **License:** GPL-2.0-or-later (see [LICENSE](LICENSE) and [LICENSING.md](LICENSING.md))
+- **Cite this software:** see [CITATION.cff](CITATION.cff); an archived release with a DOI is registered on Zenodo.
+- **Paper:** *MemoSim: a NetLogo-based studio in which a language-model assistant builds, tests and runs agent-based models under user-controlled gates* (SoftwareX, under review).
 
 ## Download and install
 

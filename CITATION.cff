@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+message: "If you use MemoSim in academic work, please cite this archived release."
+title: "MemoSim: a NetLogo-based studio with an embedded language-model assistant for agent-based modelling"
+abstract: >-
+  MemoSim is a desktop agent-based modelling studio: a fork of NetLogo 7 with an embedded assistant that
+  can read, edit, compile, run and explain models, define and run BehaviorSpace experiments, and document
+  the result. It ships as self-contained installers for macOS and Windows and keeps projects on the user's
+  machine.
+type: software
+license: GPL-2.0-or-later
+authors:
+  - family-names: "Jalalimanesh"
+    given-names: "Ammar"
+    affiliation: "Iranian Research Institute for Information Science and Technology (IranDoc), Tehran, Iran"
+    orcid: ""   # add ORCID if available
+repository-code: "https://github.com/MemoSim/app"
+url: "https://memosim.com"
+keywords:
+  - agent-based modelling
+  - NetLogo
+  - large language models
+  - simulation
+  - BehaviorSpace
+version: "1.1.4"
+date-released: "2026-12-05"
