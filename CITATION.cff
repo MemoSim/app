@@ -12,7 +12,6 @@ authors:
   - family-names: "Jalalimanesh"
     given-names: "Ammar"
     affiliation: "Iranian Research Institute for Information Science and Technology (IranDoc), Tehran, Iran"
-    orcid: ""   # add ORCID if available
 repository-code: "https://github.com/MemoSim/app"
 url: "https://memosim.com"
 keywords:
